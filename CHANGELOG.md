@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.2
+- Updates show up right away: the update check no longer sees GitHub's 5-minute-old cached copy.
+
 ## 1.2.1
 - Spotify: "My playlists" now lists every playlist in your library, including saved ones, grouped into "Made by you" and "Saved playlists" (it used to stop after 50).
 

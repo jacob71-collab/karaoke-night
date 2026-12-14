@@ -17,6 +17,7 @@ DEFAULT_REPO = "jacob71-collab/karaoke-night"
 BRANCH = "main"
 RAW = os.environ.get("KN_UPDATE_RAW", "https://raw.githubusercontent.com")      # override only for testing
 ZIP = os.environ.get("KN_UPDATE_ZIP", "https://codeload.github.com")
+API = os.environ.get("KN_UPDATE_API", "https://api.github.com")
 KEEP = {"data", "library", "auto-import", ".venv", ".git",      # never replaced or removed
         "start.bat", "start.sh"}                                # (Windows can't safely replace a running .bat)
 APP_DIRS = ("karaoke", "static")                                # files no longer in the new version are removed here
@@ -28,8 +29,11 @@ def parse_version(text):
     return tuple(int(n) for n in nums[:3]) if nums else (0,)
 
 
-def _get(url, timeout=20):
-    req = urllib.request.Request(url, headers={"User-Agent": "KaraokeNight-updater", "Cache-Control": "no-cache"})
+def _get(url, timeout=20, accept=None):
+    headers = {"User-Agent": "KaraokeNight-updater", "Cache-Control": "no-cache"}
+    if accept:
+        headers["Accept"] = accept
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
@@ -42,6 +46,7 @@ class Updater:
         self.checked_at = 0
         self.error = ""
         self.installed = None     # version installed and waiting for a restart
+        self.latest_ref = BRANCH  # exact commit of the newest version (so downloads are never stale)
 
     @property
     def repo(self):
@@ -57,13 +62,22 @@ class Updater:
     def check(self):
         """Returns {"current", "latest", "available", "notes"}. Raises on network errors."""
         self.checked_at = time.time()
-        latest = _get(f"{RAW}/{self.repo}/{BRANCH}/VERSION?t={int(time.time())}").decode().strip()
+        # Ask GitHub for the newest commit (not cached), then read files at that exact commit.
+        # raw.githubusercontent.com caches branch files for up to 5 minutes, which hid fresh updates.
+        try:
+            ref = _get(f"{API}/repos/{self.repo}/commits/{BRANCH}", accept="application/vnd.github.sha").decode().strip()
+            if not re.fullmatch(r"[0-9a-f]{40}", ref):
+                raise ValueError("unexpected answer")
+        except Exception:
+            ref = BRANCH   # GitHub API unavailable (e.g. hourly limit): fall back to the branch
+        self.latest_ref = ref
+        latest = _get(f"{RAW}/{self.repo}/{ref}/VERSION?t={int(time.time())}").decode().strip()
         current = self.current_version()
         notes = ""
         available = parse_version(latest) > parse_version(current)
         if available:
             try:
-                notes = self._notes_since(_get(f"{RAW}/{self.repo}/{BRANCH}/CHANGELOG.md").decode(), current)
+                notes = self._notes_since(_get(f"{RAW}/{self.repo}/{ref}/CHANGELOG.md").decode(), current)
             except Exception:
                 notes = ""
         self.latest = {"version": latest, "notes": notes} if available else None
@@ -84,7 +98,9 @@ class Updater:
 
     def install(self):
         """Download and install the latest version. Returns the installed version."""
-        data = _get(f"{ZIP}/{self.repo}/zip/refs/heads/{BRANCH}", timeout=120)
+        ref = self.latest_ref
+        path = f"zip/{ref}" if ref != BRANCH else f"zip/refs/heads/{BRANCH}"
+        data = _get(f"{ZIP}/{self.repo}/{path}", timeout=120)
         zf = zipfile.ZipFile(io.BytesIO(data))
         names = zf.namelist()
         root = names[0].split("/")[0] + "/" if names and "/" in names[0] else ""
