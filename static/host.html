@@ -204,7 +204,8 @@
       <div class="field"><label>Fade the music out before each singer and back in afterwards (seconds, 0 = no fade)</label><input type="number" id="sSpFade" min="0" max="10" style="width:120px"></div>
       <div class="row">
         <div class="field grow"><label>Spotify volume during breaks (%, 0 = don't change)</label><input type="number" id="sSpVolume" min="0" max="100"></div>
-        <div class="field grow"><label>Device name (optional)</label><input type="text" id="sSpDevice" placeholder="Blank = this PC"></div>
+        <div class="field grow"><label>Play on</label>
+          <select id="sSpDevice"><option value="">This PC's Spotify app</option></select></div>
       </div>
     </div>
     <label class="check"><input type="checkbox" id="sRemote"> Allow the TV display to open on another device (e.g. a smart-TV browser at <span id="pRemote"></span>display)</label>

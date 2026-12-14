@@ -26,7 +26,7 @@ from . import online
 from .config import Config, DEFAULTS
 from .creator import INPUT_EXT, MODES, AutoImporter, Creator
 from .library import Library, song_id_for
-from .spotify import Spotify, SpotifyError, parse_context
+from .spotify import SPOTIFY_MADE_MSG, Spotify, SpotifyError, is_spotify_made, parse_context
 from .state import State
 from .updater import RESTART_EXIT_CODE, Updater
 
@@ -804,6 +804,15 @@ class KaraokeApp:
             except SpotifyError as e:
                 return JSONResponse({"error": str(e)}, 400)
 
+        @app.get("/api/spotify/devices")
+        async def spotify_devices(request: Request):
+            if not self.is_local(request.client):
+                return JSONResponse({"error": "forbidden"}, 403)
+            try:
+                return {"devices": await asyncio.get_running_loop().run_in_executor(self.sp_exec, self.spotify.device_list)}
+            except SpotifyError as e:
+                return JSONResponse({"error": str(e)}, 400)
+
         @app.post("/api/spotify/disconnect")
         async def spotify_disconnect(request: Request):
             if not self.is_local(request.client):
@@ -839,7 +848,8 @@ class KaraokeApp:
                     clean[k] = [str(x).strip() for x in v if str(x).strip()]
                 else:
                     clean[k] = str(v).strip()
-            if clean.get("spotify_playlist", self.config["spotify_playlist"]) != self.config["spotify_playlist"]:
+            if (clean.get("spotify_playlist", self.config["spotify_playlist"]) != self.config["spotify_playlist"]
+                    or clean.get("spotify_device", self.config["spotify_device"]) != self.config["spotify_device"]):
                 self.spotify.started_context = None   # start the new playlist from the top next break
             folders_changed = "library_folders" in clean and clean["library_folders"] != self.config["library_folders"]
             self.config.update(clean)
@@ -847,7 +857,9 @@ class KaraokeApp:
                 await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
             self.notify()
             missing = [f for f in self.config["library_folders"] if not os.path.isdir(f)]
-            return {"ok": True, "missing_folders": missing}
+            ctx = parse_context(self.config["spotify_playlist"])
+            warning = SPOTIFY_MADE_MSG if ctx and is_spotify_made(ctx) else None
+            return {"ok": True, "missing_folders": missing, "spotify_warning": warning}
 
         parts = {"media": "media", "cdg": "cdg", "lyrics": "lyrics", "vocals": "vocals"}
 

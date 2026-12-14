@@ -585,7 +585,8 @@ async function loadSettings() {
   $('#sSpShuffle').checked = !!s.spotify_shuffle;
   $('#sSpVolume').value = s.spotify_volume || 0;
   $('#sSpFade').value = s.spotify_fade_seconds ?? 3;
-  $('#sSpDevice').value = s.spotify_device || '';
+  setDeviceOptions([], s.spotify_device || '');
+  loadSpotifyDevices(s.spotify_device || '');
   loadSpotifyStatus();
   $('#pRemote').textContent = S?.guest_url || '';
   $('#autoImportHelp').innerHTML = `<b>Auto-import folder:</b> save or copy song files into <code class="path">${esc(paths.auto_import)}</code> and they become karaoke tracks automatically.
@@ -605,6 +606,7 @@ $('#sSave').addEventListener('click', async () => {
       remote_display: $('#sRemote').checked, use_directml: $('#sDml').checked,
       ...spotifyFields(), auto_check_updates: $('#sAutoUpd').checked,
     });
+    if (r.spotify_warning) toast(r.spotify_warning, 'error', 9000);
     if (r.missing_folders?.length) toast(`These folders don't exist: ${r.missing_folders.join(', ')}`, 'error');
     else toast('Settings saved.');
     $('#setDlg').close();
@@ -612,6 +614,17 @@ $('#sSave').addEventListener('click', async () => {
   } catch (e) { toast(e.message, 'error'); }
 });
 // ---------------------------------------------------------------- Spotify settings
+function setDeviceOptions(devices, chosen) {
+  const sel = $('#sSpDevice');
+  const names = devices.filter(d => !d.this_pc).map(d => d.name);
+  if (chosen && !names.includes(chosen)) names.push(chosen);
+  sel.innerHTML = '<option value="">This PC\'s Spotify app (recommended)</option>'
+    + names.map(n => `<option value="${esc(n)}">${esc(n)}${devices.some(d => d.name === n) ? '' : ' (not available right now)'}</option>`).join('');
+  sel.value = chosen;
+}
+async function loadSpotifyDevices(chosen) {
+  try { const { devices } = await getJSON('/api/spotify/devices'); setDeviceOptions(devices, $('#sSpDevice').value || chosen); } catch {}
+}
 function spotifyFields() {
   return {
     spotify_client_id: $('#sSpClient').value.trim(), spotify_playlist: $('#sSpPlaylist').value.trim(),
@@ -647,10 +660,13 @@ $('#spPick').addEventListener('click', async () => {
     if (!playlists.length) { toast('No playlists found. Paste a playlist link instead.'); return; }
     const opt = p => `<option value="${esc(p.uri)}">${esc(p.name)}${p.mine ? '' : (p.owner ? ` · by ${esc(p.owner)}` : '')}${p.tracks ? ` (${p.tracks})` : ''}</option>`;
     const sortName = (a, b) => a.name.localeCompare(b.name);
-    const mine = playlists.filter(p => p.mine).sort(sortName), saved = playlists.filter(p => !p.mine).sort(sortName);
-    sel.innerHTML = `<option value="">Choose a playlist (${playlists.length})…</option>`
+    const mine = playlists.filter(p => p.mine).sort(sortName);
+    const saved = playlists.filter(p => !p.mine && !p.spotify_made).sort(sortName);
+    const blocked = playlists.filter(p => !p.mine && p.spotify_made).sort(sortName);
+    sel.innerHTML = `<option value="">Choose a playlist (${mine.length + saved.length})…</option>`
       + (mine.length ? `<optgroup label="Made by you">${mine.map(opt).join('')}</optgroup>` : '')
-      + (saved.length ? `<optgroup label="Saved playlists">${saved.map(opt).join('')}</optgroup>` : '');
+      + (saved.length ? `<optgroup label="Saved playlists">${saved.map(opt).join('')}</optgroup>` : '')
+      + (blocked.length ? `<optgroup label="Made by Spotify: Spotify doesn't let apps play these">${blocked.map(p => opt(p).replace('<option', '<option disabled')).join('')}</optgroup>` : '');
     sel.hidden = false;
   } catch (e) { toast(`${e.message} You can paste a playlist link instead.`, 'error'); }
 });

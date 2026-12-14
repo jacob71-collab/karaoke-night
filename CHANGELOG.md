@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.3
+- Spotify break music now always plays in the Spotify app on this PC, never on another device that happened to be active (like an Echo or a phone). You can choose a different device under Settings → Spotify → Play on.
+- Playlists made by Spotify (Today's Top Hits, Daily Mix, Discover Weekly…) are shown separately, because Spotify doesn't let apps play them. Choosing one explains how to make your own copy.
+- A clearer message instead of "Not found." when Spotify can't start the music, plus an automatic retry when the device was asleep.
+
 ## 1.2.2
 - Updates show up right away: the update check no longer sees GitHub's 5-minute-old cached copy.
 
