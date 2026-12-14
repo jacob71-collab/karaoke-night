@@ -90,7 +90,6 @@
   #clickOverlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(0,0,0,.72); cursor: pointer; }
   #clickOverlay div { font-size: 3vw; font-weight: 800; padding: 3vw 5vw; border-radius: 2vw; background: linear-gradient(135deg, var(--accent), var(--accent2)); }
   #msg { position: fixed; left: 50%; top: 4vh; transform: translateX(-50%); z-index: 40; padding: 1vw 2vw; border-radius: 1vw; background: rgba(120,20,40,.85); font-size: 1.5vw; }
-  #hint { position: fixed; left: 50%; bottom: 2vh; transform: translateX(-50%); z-index: 30; font-size: 13px; opacity: .45; transition: opacity 1s; }
 </style>
 </head>
 <body>
@@ -113,7 +112,6 @@
   <div id="corner" hidden></div>
   <div id="clickOverlay" hidden><div>Click to start the sound 🔊</div></div>
   <div id="msg" hidden></div>
-  <div id="hint">Double-click for full screen</div>
   <audio id="audio" preload="auto"></audio>
   <audio id="vocals" preload="auto"></audio>
   <script type="module" src="/static/display.js"></script>

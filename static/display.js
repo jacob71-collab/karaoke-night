@@ -244,13 +244,13 @@ async function playYouTube(id, hint) {
   if (!yt) {
     yt = new YT.Player('ytPlayer', {
       videoId: id, width: '100%', height: '100%',
-      playerVars: { autoplay: 1, controls: 0, rel: 0, playsinline: 1, iv_load_policy: 3, fs: 0, disablekb: 1,
+      playerVars: { autoplay: 1, controls: 0, rel: 0, playsinline: 1, iv_load_policy: 3, fs: 0, disablekb: 1, cc_load_policy: 0,
         start: Math.floor(hint || 0), origin: location.origin },
       events: {
         onReady: e => { ytReady = true; e.target.setVolume(Math.round(engine.volume * 100)); e.target.playVideo(); checkYtStarted(token); },
         onStateChange: e => {
           if (e.data === YT.PlayerState.ENDED && mode === 'youtube') reportEnded();
-          if (e.data === YT.PlayerState.PLAYING) setNeedsClick(false);
+          if (e.data === YT.PlayerState.PLAYING) { setNeedsClick(false); captionsOff(); }
         },
         onError: e => {
           const why = { 2: 'the video link is invalid', 5: 'the video can\'t play here', 100: 'the video was removed or is private',
@@ -266,6 +266,14 @@ async function playYouTube(id, hint) {
     checkYtStarted(token);
   }
 }
+// Karaoke videos already show the lyrics, so YouTube's closed captions just get in the way.
+// YouTube can turn them on from viewer settings; switch them off whenever a video starts playing.
+function captionsOff() {
+  if (!yt) return;
+  for (const mod of ['captions', 'cc']) { try { yt.unloadModule(mod); } catch {} }
+  try { yt.setOption('captions', 'track', {}); } catch {}
+}
+
 function checkYtStarted(token) {
   setTimeout(() => {
     if (cur !== token || mode !== 'youtube' || !yt) return;
@@ -366,9 +374,8 @@ document.addEventListener('dblclick', () => {
 });
 let idleT;
 document.addEventListener('mousemove', () => {
-  document.body.classList.remove('idle-cursor'); $('#hint').style.opacity = .45;
-  clearTimeout(idleT); idleT = setTimeout(() => { document.body.classList.add('idle-cursor'); $('#hint').style.opacity = 0; }, 2500);
+  document.body.classList.remove('idle-cursor');
+  clearTimeout(idleT); idleT = setTimeout(() => document.body.classList.add('idle-cursor'), 2500);
 });
-setTimeout(() => { $('#hint').style.opacity = 0; }, 6000);
 // A click anywhere also unlocks sound for later songs.
 document.addEventListener('click', () => engine.resume(), { once: false });

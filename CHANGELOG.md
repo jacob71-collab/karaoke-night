@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.4
+- YouTube: closed captions are switched off (karaoke videos already show the lyrics).
+- TV screen: removed the "Double-click for full screen" text (double-clicking still works).
+
 ## 1.2.3
 - Spotify break music now always plays in the Spotify app on this PC, never on another device that happened to be active (like an Echo or a phone). You can choose a different device under Settings → Spotify → Play on.
 - Playlists made by Spotify (Today's Top Hits, Daily Mix, Discover Weekly…) are shown separately, because Spotify doesn't let apps play them. Choosing one explains how to make your own copy.
