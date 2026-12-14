@@ -1,14 +1,33 @@
 import { $, $$, esc, store, connect, toast, getJSON, postJSON, debounce, looksLikeYouTubeLink, KIND_LABEL } from './common.js';
 
+// A code in the link (from the QR on the TV) is remembered; then tidy it out of the address bar.
+{
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('code')) { store.set('kn_code', qs.get('code')); history.replaceState(null, '', location.pathname); }
+}
+function askForCode() {
+  $('#codeCard').hidden = false; $('#nameCard').hidden = true; $('#main').hidden = true;
+  setTimeout(() => $('#codeInput').focus(), 50);
+}
+window.addEventListener('kn-need-code', askForCode);
+$('#codeForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const v = $('#codeInput').value.trim();
+  if (!/^\d{4}$/.test(v)) { toast('The code has 4 digits.', 'error'); return; }
+  store.set('kn_code', v);
+  location.reload();
+});
+
 let token = store.get('kn_token');
 if (!token) { token = Math.random().toString(36).slice(2) + Date.now().toString(36); store.set('kn_token', token); }
 let name = store.get('kn_name', '');
 let S = null;
 
 const conn = connect('guest', msg => {
+  if (msg.type === 'need_code') { askForCode(); return; }
   if (msg.type === 'state') { S = msg; render(); }
   if (msg.type === '_close') $('#gNow').hidden = true;
-}, () => ({ token }));
+}, () => ({ token, code: store.get('kn_code') || '' }));
 
 function showName(edit) {
   $('#nameCard').hidden = !edit;

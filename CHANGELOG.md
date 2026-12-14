@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.0
+- Guests from anywhere: turn it on in Settings and the QR code works on any phone, even on mobile data, through a free Cloudflare link (no account needed). Only the guest page is reachable through the link; host controls, the TV screen, settings and your Spotify sign-in are not. Guests using the link need a 4-digit code shown on the TV (scanning the QR fills it in). The link changes each time Karaoke Night starts.
+
 ## 1.3.0
 - Experimental: play Spotify inside Karaoke Night. Turn on "Play inside Karaoke Night" in Settings → Spotify break music; the TV window becomes a Spotify player, so the Spotify app isn't needed. If it can't start, the app explains why and uses the Spotify app on this PC instead. Existing connections need to reconnect Spotify once to allow it.
 

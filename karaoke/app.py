@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import time
@@ -28,6 +29,7 @@ from .creator import INPUT_EXT, MODES, AutoImporter, Creator
 from .library import Library, song_id_for
 from .spotify import SPOTIFY_MADE_MSG, Spotify, SpotifyError, is_spotify_made, parse_context
 from .state import State
+from .tunnel import Tunnel
 from .updater import RESTART_EXIT_CODE, Updater
 
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
@@ -80,6 +82,8 @@ class KaraokeApp:
         self.sdk = {"state": "off", "message": ""}   # in-app Spotify player status (reported by the TV window)
         self._fade_gen = 0           # bumps whenever a newer command should stop a fade-in
         self._starting = False       # a singer is being started (after the music fades out)
+        self.public_port = self.port + 1   # guest-only server, used by the public link
+        self.tunnel = Tunnel(self.data_dir, self.public_port, self.notify)
         self.tv = None               # TvWindow when running in app windows (set by main.py)
         self.updater = Updater(base_dir, self.config)
         self.version = self.updater.current_version()
@@ -107,16 +111,49 @@ class KaraokeApp:
         with open(self.yt_blocked_path, "w", encoding="utf-8") as f:
             json.dump(sorted(self.yt_blocked), f)
 
-    def guest_url(self):
+    def lan_url(self):
         return f"http://{lan_ip()}:{self.port}/"
+
+    def guest_url(self):
+        """What the QR code points to: the public link when it's up, otherwise this Wi-Fi."""
+        if self.config["remote_guests"] and self.tunnel.state == "online" and self.tunnel.url:
+            return f"{self.tunnel.url}/?code={self.join_code}"
+        return self.lan_url()
+
+    @property
+    def join_code(self):
+        code = str(self.config["remote_code"] or "")
+        if not re.fullmatch(r"\d{4}", code):
+            code = f"{secrets.randbelow(9000) + 1000}"
+            self.config.update({"remote_code": code})
+        return code
 
     def _on_created(self, path):
         self.library.scan()
         self.notify()
         return song_id_for(path)
 
-    def is_local(self, client):
+    @staticmethod
+    def is_public(conn):
+        """True for visits that came in through the public guest link (the guest-only server)."""
+        try:
+            return bool(getattr(conn.app.state, "public", False))
+        except Exception:
+            return False
+
+    def is_local(self, conn):
+        if self.is_public(conn):
+            return False                      # the tunnel connects from this PC, but it's never "local"
+        client = conn.client
         return bool(client) and client.host in LOCAL_HOSTS
+
+    def code_ok(self, conn, given=None):
+        """Visits through the public link must carry tonight's join code (shown on the TV)."""
+        if not self.is_public(conn):
+            return True
+        if given is None:
+            given = conn.headers.get("x-join-code") or conn.query_params.get("code") or ""
+        return str(given).strip() == self.join_code
 
     def media_for(self, item):
         if item.get("source") == "youtube":
@@ -185,6 +222,8 @@ class KaraokeApp:
                              for r in st.requests],
                 "approve_requests": bool(self.config["approve_requests"]),
                 "tv_control": self.tv is not None,
+                "remote": {"enabled": bool(self.config["remote_guests"]), "code": self.join_code,
+                           "lan_url": self.lan_url(), **self.tunnel.info()},
                 "update": {"current": self.version, "latest": self.updater.latest, "installed": self.updater.installed},
                 "spotify": {"connected": self.spotify.connected, "enabled": bool(self.config["spotify_enabled"]),
                             "in_app": bool(self.config["spotify_in_app"]), "can_stream": self.spotify.can_stream,
@@ -205,6 +244,7 @@ class KaraokeApp:
             return base
         base["now"] = self.now_payload(role == "display")
         if role == "display":
+            base["join_code"] = self.join_code if self.guest_url() != self.lan_url() else None
             base["spotify_sdk"] = bool(self.config["spotify_in_app"]) and self.spotify.can_stream
         base["upcoming"] = [{"singer": u["singer"], "title": u["item"].get("title"),
                              "artist": u["item"].get("artist")} for u in up[:12]]
@@ -469,7 +509,18 @@ class KaraokeApp:
                 self.state.save()
                 with open(os.path.join(self.data_dir, "restarting"), "w") as f:
                     f.write(str(time.time()))
+                self.tunnel.stop()
                 asyncio.get_running_loop().call_later(0.8, lambda: os._exit(RESTART_EXIT_CODE))
+            elif a == "set_remote":
+                on = bool(msg.get("value"))
+                self.config.update({"remote_guests": on})
+                if on:
+                    self.tunnel.start()
+                else:
+                    self.tunnel.stop()
+            elif a == "new_join_code":
+                self.config.update({"remote_code": f"{secrets.randbelow(9000) + 1000}"})
+                await self.toast(f"New join code: {self.join_code}. Guests who joined with the old one must scan again.", ws)
             elif a in ("tv_move", "tv_fullscreen"):
                 if not self.tv:
                     raise Problem("Moving the TV window only works when Karaoke Night runs in its own windows.")
@@ -671,6 +722,8 @@ class KaraokeApp:
         async def lifespan(_app):
             self.loop = asyncio.get_running_loop()
             await self.loop.run_in_executor(None, self.library.scan)
+            if self.config["remote_guests"]:
+                self.tunnel.start()
             ticker = asyncio.ensure_future(self._ticker())
             yield
             ticker.cancel()
@@ -688,13 +741,13 @@ class KaraokeApp:
 
         @app.get("/host")
         async def host_page(request: Request):
-            if not self.is_local(request.client):
+            if not self.is_local(request):
                 return RedirectResponse("/")
             return page("host.html")
 
         @app.get("/display")
         async def display_page(request: Request):
-            if not (self.is_local(request.client) or self.config["remote_display"]):
+            if not (self.is_local(request) or self.config["remote_display"]):
                 return RedirectResponse("/")
             return page("display.html")
 
@@ -712,14 +765,21 @@ class KaraokeApp:
                                                          dark="#14101f", light="#ffffff")
             return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
+        def need_code():
+            return JSONResponse({"error": "Enter the code shown on the TV.", "need_code": True}, 401)
+
         @app.get("/api/search")
-        async def search(q: str = "", limit: int = 60):
+        async def search(request: Request, q: str = "", limit: int = 60):
+            if not self.code_ok(request):
+                return need_code()
             results, total = self.library.search(q, max(1, min(limit, 300)))
             return {"results": results, "total": total, "scanning": self.library.scanning}
 
         @app.get("/api/youtube/search")
         async def yt_search(request: Request, q: str):
-            local = self.is_local(request.client)
+            if not self.code_ok(request):
+                return need_code()
+            local = self.is_local(request)
             if not local and not self.config["guest_youtube"]:
                 return JSONResponse({"error": "YouTube requests are turned off."}, 403)
             key = self.config["youtube_api_key"]
@@ -735,7 +795,9 @@ class KaraokeApp:
             return {"results": res}
 
         @app.get("/api/youtube/info")
-        async def yt_info(url: str):
+        async def yt_info(request: Request, url: str):
+            if not self.code_ok(request):
+                return need_code()
             yt = online.parse_youtube_id(url)
             if not yt:
                 return JSONResponse({"error": "That doesn't look like a YouTube link."}, 400)
@@ -746,6 +808,8 @@ class KaraokeApp:
 
         @app.post("/api/request")
         async def guest_request(request: Request):
+            if not self.code_ok(request):
+                return need_code()
             body = await request.json()
             name = (body.get("name") or "").strip()
             token = (body.get("token") or "")[:64] or None
@@ -778,6 +842,8 @@ class KaraokeApp:
 
         @app.post("/api/request/remove")
         async def guest_remove(request: Request):
+            if not self.code_ok(request):
+                return need_code()
             body = await request.json()
             if body.get("request_id"):
                 ok = self.state.cancel_request(body["request_id"], body.get("token") or "")
@@ -789,7 +855,7 @@ class KaraokeApp:
         @app.post("/api/create")
         async def create(request: Request, files: list[UploadFile] = File(...), artist: str = Form(""),
                          title: str = Form(""), mode: str = Form("karaoke")):
-            if not self.is_local(request.client):
+            if not self.is_local(request):
                 return JSONResponse({"error": "Only the host PC can create tracks."}, 403)
             jobs = []
             for uf in files:
@@ -806,7 +872,7 @@ class KaraokeApp:
 
         @app.get("/spotify/login")
         async def spotify_login(request: Request):
-            if not self.is_local(request.client):
+            if not self.is_local(request):
                 return RedirectResponse("/")
             try:
                 return RedirectResponse(self.spotify.login_url(self.port))
@@ -831,7 +897,7 @@ class KaraokeApp:
 
         @app.get("/api/spotify/status")
         async def spotify_status(request: Request):
-            if not self.is_local(request.client):
+            if not self.is_local(request):
                 return JSONResponse({"error": "forbidden"}, 403)
             out = {"client_id_set": bool(self.spotify.client_id), "connected": self.spotify.connected,
                    "redirect_uri": self.spotify.redirect_uri(self.port), "profile": None, "playlist_name": None}
@@ -847,7 +913,7 @@ class KaraokeApp:
 
         @app.get("/api/spotify/playlists")
         async def spotify_playlists(request: Request):
-            if not self.is_local(request.client):
+            if not self.is_local(request):
                 return JSONResponse({"error": "forbidden"}, 403)
             try:
                 return {"playlists": await asyncio.get_running_loop().run_in_executor(self.sp_exec, self.spotify.playlists)}
@@ -857,7 +923,7 @@ class KaraokeApp:
         @app.get("/api/spotify/token")
         async def spotify_token(request: Request):
             # Only the TV window asks for this, to run the in-app player.
-            if not (self.is_local(request.client) or self.config["remote_display"]):
+            if not (self.is_local(request) or self.config["remote_display"]):
                 return JSONResponse({"error": "forbidden"}, 403)
             try:
                 token = await asyncio.get_running_loop().run_in_executor(self.sp_exec, self.spotify.access_token)
@@ -867,7 +933,7 @@ class KaraokeApp:
 
         @app.get("/api/spotify/devices")
         async def spotify_devices(request: Request):
-            if not self.is_local(request.client):
+            if not self.is_local(request):
                 return JSONResponse({"error": "forbidden"}, 403)
             try:
                 return {"devices": await asyncio.get_running_loop().run_in_executor(self.sp_exec, self.spotify.device_list)}
@@ -876,7 +942,7 @@ class KaraokeApp:
 
         @app.post("/api/spotify/disconnect")
         async def spotify_disconnect(request: Request):
-            if not self.is_local(request.client):
+            if not self.is_local(request):
                 return JSONResponse({"error": "forbidden"}, 403)
             self.spotify.disconnect()
             self.break_info.update(state="off", track="", artist="", error="")
@@ -885,7 +951,7 @@ class KaraokeApp:
 
         @app.get("/api/tv/screens")
         async def tv_screens(request: Request):
-            if not self.is_local(request.client):
+            if not self.is_local(request):
                 return JSONResponse({"error": "forbidden"}, 403)
             if not self.tv:
                 return {"available": False}
@@ -893,7 +959,7 @@ class KaraokeApp:
 
         @app.get("/api/settings")
         async def get_settings(request: Request):
-            if not self.is_local(request.client):
+            if not self.is_local(request):
                 return JSONResponse({"error": "forbidden"}, 403)
             return {"settings": self.config.data, "modes": {k: v[1] for k, v in MODES.items()},
                     "paths": {"library": self.library_dir, "auto_import": self.importer.folder,
@@ -901,7 +967,7 @@ class KaraokeApp:
 
         @app.post("/api/settings")
         async def set_settings(request: Request):
-            if not self.is_local(request.client):
+            if not self.is_local(request):
                 return JSONResponse({"error": "forbidden"}, 403)
             body = await request.json()
             clean = {}
@@ -937,7 +1003,7 @@ class KaraokeApp:
 
         @app.get("/media/{sid}/{part}")
         async def media(request: Request, sid: str, part: str):
-            if not (self.is_local(request.client) or self.config["remote_display"]):
+            if not (self.is_local(request) or self.config["remote_display"]):
                 return JSONResponse({"error": "forbidden"}, 403)
             song = self.library.get(sid)
             path = song.get(parts.get(part, "")) if song else None
@@ -955,7 +1021,7 @@ class KaraokeApp:
             await ws.accept()
             info = {"role": "guest", "token": None}
             self.clients[ws] = info
-            local = self.is_local(ws.client)
+            local = self.is_local(ws)
             try:
                 while True:
                     msg = await ws.receive_json()
@@ -964,8 +1030,12 @@ class KaraokeApp:
                         role = msg.get("role")
                         if role == "host" and not local:
                             role = "guest"
-                        if role == "display" and not (local or self.config["remote_display"]):
+                        if role == "display" and not (local or (self.config["remote_display"] and not self.is_public(ws))):
                             role = "guest"
+                        if not self.code_ok(ws, msg.get("code", "")):
+                            await ws.send_json({"type": "need_code"})
+                            await ws.close()
+                            return
                         if role not in ("host", "display", "guest"):
                             role = "guest"
                         info.update(role=role, token=(msg.get("token") or None), hello=True)
@@ -983,4 +1053,18 @@ class KaraokeApp:
                 self.clients.pop(ws, None)
                 self.notify()
 
+        # Guest-only server for the public link. Only these routes exist here: no host controls,
+        # no TV screen, no settings, no media files, no Spotify sign-in.
+        public = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+        public.state.public = True
+        public.mount("/static", StaticFiles(directory=self.static_dir), name="static")
+        public.add_api_route("/", guest_page, methods=["GET"])
+        public.add_api_route("/favicon.ico", favicon, methods=["GET"])
+        public.add_api_route("/api/search", search, methods=["GET"])
+        public.add_api_route("/api/youtube/search", yt_search, methods=["GET"])
+        public.add_api_route("/api/youtube/info", yt_info, methods=["GET"])
+        public.add_api_route("/api/request", guest_request, methods=["POST"])
+        public.add_api_route("/api/request/remove", guest_remove, methods=["POST"])
+        public.add_api_websocket_route("/ws", ws_endpoint)
+        self.public_api = public
         return app

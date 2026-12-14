@@ -388,8 +388,11 @@ function renderOverlays() {
   if (S.guest_url && S.guest_url !== lastQrUrl) {
     lastQrUrl = S.guest_url;
     $('#qr').src = `/api/qr.svg?u=${encodeURIComponent(S.guest_url)}`;
-    $('#qrUrl').textContent = S.guest_url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    $('#qrUrl').textContent = S.join_code ? 'Works on any phone, even without Wi-Fi'
+      : S.guest_url.replace(/^https?:\/\//, '').replace(/\/$/, '');
   }
+  $('#joinCode').hidden = !S.join_code;
+  if (S.join_code) $('#joinCode').innerHTML = `Code: <b>${esc(S.join_code)}</b>`;
   // small "next singer" note during a song
   const nextSinger = up[0];
   $('#corner').hidden = !(cur && nextSinger);

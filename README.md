@@ -104,7 +104,16 @@ Open the **Spotify app** on the PC before the night starts, so the music has som
 
 If Spotify says your account "isn't registered" for the app, open your app in the Spotify developer dashboard → **User Management** and add your Spotify email.
 
-## 7. Updates
+## 7. Guests from anywhere
+
+Normally guests' phones must be on the same Wi-Fi as the PC. To let anyone join, including people on mobile data, open **⚙ Settings → 🌍 Guests from anywhere** and tick the box. The first time, the app downloads Cloudflare's free tunnel program (about 40 MB, no account needed). A moment later the QR code on the TV switches to a public `https://….trycloudflare.com` link.
+
+- **Only the guest page is public.** The host controls, the TV screen, settings, your songs and your Spotify sign-in can't be reached through the link.
+- **Join code:** the TV shows a 4-digit code under the QR. Scanning the QR fills it in automatically. Anyone who only has the link must type the code. Click **New code** in Settings to change it (guests then scan again).
+- The link changes every time Karaoke Night starts, and it stops working when you close the app or switch the option off.
+- Turning on **Approve guest requests** is a good idea when the link is public.
+
+## 8. Updates
 
 Karaoke Night checks GitHub for a new version when it starts (and every few hours). When one is out, a glowing **⬆ Update** button appears at the top of the host window. Click it to see what's new, then **Update now**. The app downloads the new version, restarts, and your open windows reload on their own.
 

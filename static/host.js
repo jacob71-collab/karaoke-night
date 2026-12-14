@@ -48,6 +48,11 @@ function render() {
   setPill('#pillTv', S.displays > 0, S.displays > 0 ? 'TV connected' : 'TV not open');
   setPill('#pillGuests', S.guests > 0 ? true : null, `${S.guests} phone${S.guests === 1 ? '' : 's'}`);
   setPill('#pillLib', S.library_count > 0 ? true : null, `${S.library_count} songs`);
+  const rm = S.remote || {};
+  $('#pillRemote').hidden = !rm.enabled;
+  if (rm.enabled) setPill('#pillRemote', rm.state === 'online' ? true : rm.state === 'error' ? false : null,
+    rm.state === 'online' ? '🌍 Public link on' : rm.state === 'error' ? '🌍 Public link problem' : '🌍 Opening public link…');
+  if ($('#setDlg').open) renderRemote();
   renderUpdate();
   renderRequests();
   renderSingers();
@@ -597,9 +602,30 @@ $('#btnTv').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------- QR + settings
+function renderRemote() {
+  const rm = S?.remote || {};
+  $('#sRemoteGuests').checked = !!rm.enabled;
+  $('#rmCode').textContent = rm.code || '';
+  $('#rmStatus').innerHTML = !rm.enabled ? '<span class="dim">Off: same Wi-Fi only</span>'
+    : rm.state === 'online' ? '<span style="color:var(--good)">● Online</span>'
+    : rm.state === 'error' ? '<span style="color:#ffb3bc">● Problem</span>' : '<span class="dim">● Starting…</span>';
+  $('#rmInfo').innerHTML = !rm.enabled ? ''
+    : rm.state === 'online' ? `Public guest link: <code class="path">${esc(rm.url)}</code><br>The QR code on the TV now uses it. The link changes each time Karaoke Night starts.`
+    : esc(rm.message || 'Starting…');
+}
+$('#sRemoteGuests').addEventListener('change', e => conn.action('set_remote', { value: e.target.checked }));
+$('#rmNewCode').addEventListener('click', () => conn.action('new_join_code'));
+
 $('#btnQr').addEventListener('click', () => {
   $('#qrImg').src = `/api/qr.svg?t=${Date.now()}`;
-  $('#qrUrl').textContent = S?.guest_url || '';
+  const rm = S?.remote || {};
+  const pub = rm.enabled && rm.state === 'online';
+  $('#qrUrl').textContent = pub ? rm.url : (S?.guest_url || '');
+  $('#qrCode').hidden = !pub;
+  $('#qrCode').innerHTML = pub ? `Code: <span style="letter-spacing:.2em;color:var(--warn)">${esc(rm.code)}</span>` : '';
+  $('#qrHelp').innerHTML = pub
+    ? 'Any phone can scan this, on Wi-Fi or mobile data. Scanning fills in the code; people typing the link enter the code from the TV.'
+    : 'Phones must be on the same Wi-Fi as this PC. The TV shows this code between songs too. If phones can\'t connect, allow Python through Windows Firewall on private networks, or turn on 🌍 Guests from anywhere in Settings.';
   $('#qrDlg').showModal();
 });
 
@@ -618,6 +644,7 @@ async function loadSettings() {
   $('#sDml').checked = !!s.use_directml;
   $('#pLib').textContent = paths.library;
   $('#sVersion').textContent = S?.update?.current || '';
+  renderRemote();
   $('#sAutoUpd').checked = !!s.auto_check_updates;
   $('#sSpClient').value = s.spotify_client_id || '';
   $('#sSpPlaylist').value = s.spotify_playlist || '';

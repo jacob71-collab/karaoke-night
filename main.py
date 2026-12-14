@@ -63,6 +63,18 @@ def main():
     app = KaraokeApp(BASE, port=args.port)
     port = app.port
     server = uvicorn.Server(uvicorn.Config(app.api, host="0.0.0.0", port=port, log_level="warning"))
+    # Guest-only server for the public link: reachable only from this PC (the tunnel connects to it here).
+    public = uvicorn.Server(uvicorn.Config(app.public_api, host="127.0.0.1", port=app.public_port, log_level="warning"))
+
+    def run_servers():
+        # Both servers share one event loop, so live updates reach guests on either one safely.
+        import asyncio
+
+        async def both():
+            await asyncio.gather(server.serve(), public.serve())
+        asyncio.run(both())
+    import atexit
+    atexit.register(app.tunnel.stop)
 
     host_url = f"http://127.0.0.1:{port}/host"
     display_url = f"http://127.0.0.1:{port}/display"
@@ -72,10 +84,10 @@ def main():
     print(f"  Guests (phone): {app.guest_url()}\n")
 
     if args.no_open:
-        server.run()
+        run_servers()
         return
 
-    t = threading.Thread(target=server.run, daemon=True)
+    t = threading.Thread(target=run_servers, daemon=True)
     t.start()
     for _ in range(100):
         if server.started:
@@ -131,8 +143,12 @@ def open_app_windows(app, host_url, display_url):
         kw.pop("screen", None)
         disp = webview.create_window("Karaoke Night - TV", display_url, **kw)
     api._tv = app.tv = TvWindow(disp, start_fullscreen)   # lets the host window move the TV window
-    host.events.closed += lambda: os._exit(0)
+    def quit_app():
+        app.tunnel.stop()
+        os._exit(0)
+    host.events.closed += quit_app
     webview.start()
+    app.tunnel.stop()
     os._exit(0)
 
 

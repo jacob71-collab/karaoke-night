@@ -16,6 +16,13 @@
 
   <div class="g-now" id="gNow" hidden></div>
 
+  <!-- join code (only when joining through the public link) -->
+  <div class="g-card" id="codeCard" hidden>
+    <h2 style="margin:0 0 6px">Enter the code on the TV</h2>
+    <p class="muted" style="margin:0 0 12px">Look for the 4-digit code under the QR code on the TV screen.</p>
+    <form id="codeForm" class="row"><input type="text" id="codeInput" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="1234" style="font-size:22px;letter-spacing:.3em;text-align:center"><button class="primary">Join</button></form>
+  </div>
+
   <!-- name -->
   <div class="g-card" id="nameCard" hidden>
     <h2 style="margin:0 0 6px">What's your name?</h2>

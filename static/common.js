@@ -69,10 +69,13 @@ export function toast(message, level = 'info', ms = 3800) {
   setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 300); }, level === 'error' ? ms + 2500 : ms);
 }
 
-export async function getJSON(url, opts) {
+export async function getJSON(url, opts = {}) {
+  const code = store.get('kn_code');
+  if (code) opts = { ...opts, headers: { ...(opts.headers || {}), 'X-Join-Code': code } };
   const r = await fetch(url, opts);
   let data = {};
   try { data = await r.json(); } catch {}
+  if (r.status === 401 && data.need_code) window.dispatchEvent(new Event('kn-need-code'));
   if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
   return data;
 }

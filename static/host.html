@@ -14,6 +14,7 @@
     <span class="pill" id="pillTv"><span class="dot"></span><span>TV</span></span>
     <span class="pill" id="pillGuests"><span class="dot"></span><span>0 phones</span></span>
     <span class="pill" id="pillLib"><span class="dot"></span><span>Library</span></span>
+    <span class="pill" id="pillRemote" hidden><span class="dot"></span><span>Public link</span></span>
   </div>
   <button id="btnUpdate" class="primary" hidden></button>
   <button id="btnTv">📺 TV screen</button>
@@ -126,8 +127,8 @@
   <div class="dlg-body">
     <img class="qr-big" id="qrImg" alt="QR code for the guest page">
     <div class="url-big" id="qrUrl"></div>
-    <p class="help">Phones must be on the same Wi-Fi as this PC. The TV shows this code between songs too.
-      If phones can't connect, allow Python through Windows Firewall on private networks.</p>
+    <div class="url-big" id="qrCode" hidden></div>
+    <p class="help" id="qrHelp"></p>
   </div>
 </dialog>
 
@@ -187,6 +188,13 @@
     <div class="field"><label>More karaoke folders to include (one folder path per line)</label>
       <textarea id="sFolders" rows="3" placeholder="D:\Karaoke"></textarea>
       <div class="help">Built-in library folder: <code class="path" id="pLib"></code></div>
+    </div>
+    <div class="sp-box" style="border-color:#2c4a6b;background:rgba(80,160,255,.05)">
+      <div class="row"><b class="grow">🌍 Guests from anywhere</b><span class="small" id="rmStatus"></span></div>
+      <label class="check"><input type="checkbox" id="sRemoteGuests"> <span>Let guests join without your Wi-Fi (mobile data works too). Uses a free Cloudflare link;
+        only the guest page is reachable through it, never these controls.</span></label>
+      <div id="rmInfo" class="help"></div>
+      <div class="row"><span class="small muted grow">Join code (shown on the TV; guests need it once): <b id="rmCode" style="font-size:16px;letter-spacing:.15em"></b></span><button id="rmNewCode">New code</button></div>
     </div>
     <div class="sp-box">
       <div class="row"><b class="grow">🎵 Spotify break music</b><span class="small" id="spStatus"></span></div>
