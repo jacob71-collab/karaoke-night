@@ -54,6 +54,7 @@ function render() {
   renderNow();
   renderUpnext();
   renderBreak();
+  if ($('#setDlg').open) renderInAppStatus();
   renderJobs();
   $('#ffmpegWarn').hidden = S.ffmpeg;
   $('#ytHelp').innerHTML = S.youtube_search
@@ -349,6 +350,7 @@ function renderBreak() {
     : !sp.has_playlist ? 'Add a playlist link in ⚙ Settings'
     : singing ? 'Paused while someone sings'
     : sp.state === 'playing' ? 'Playing between singers' : 'Paused';
+  if (sp.in_app && sp.sdk?.state === 'ready' && !sp.error && sp.device === 'Karaoke Night') sp.device = 'in the TV window';
   box.innerHTML = `<div class="break-bar ${sp.error ? 'err' : ''}">
     <span class="eq">🎵</span>
     <div class="grow" style="min-width:0">
@@ -621,6 +623,8 @@ async function loadSettings() {
   $('#sSpPlaylist').value = s.spotify_playlist || '';
   $('#sSpEnabled').checked = !!s.spotify_enabled;
   $('#sSpShuffle').checked = !!s.spotify_shuffle;
+  $('#sSpInApp').checked = !!s.spotify_in_app;
+  renderInAppStatus();
   $('#sSpVolume').value = s.spotify_volume || 0;
   $('#sSpFade').value = s.spotify_fade_seconds ?? 3;
   setDeviceOptions([], s.spotify_device || '');
@@ -652,6 +656,19 @@ $('#sSave').addEventListener('click', async () => {
   } catch (e) { toast(e.message, 'error'); }
 });
 // ---------------------------------------------------------------- Spotify settings
+function renderInAppStatus() {
+  const sp = S?.spotify || {};
+  const on = $('#sSpInApp').checked;
+  $('#spReconnect').hidden = !(on && sp.connected && !sp.can_stream);
+  const st = sp.sdk || {};
+  const label = !on ? '' : !sp.connected ? '' : !sp.can_stream ? '' :
+    st.state === 'ready' ? '<span style="color:var(--good)">● Ready in the TV window</span>'
+    : st.state === 'starting' ? `<span class="dim">● ${esc(st.message || 'Starting…')}</span>`
+    : st.state === 'error' ? `<span style="color:#ffb3bc">● Not working: ${esc(st.message)}</span>`
+    : (sp.in_app ? '<span class="dim">● Waiting for the TV window…</span>' : '<span class="dim">● Click Save to start it</span>');
+  $('#spInAppStatus').innerHTML = label ? `<br>${label}` : '';
+}
+$('#sSpInApp').addEventListener('change', renderInAppStatus);
 function setDeviceOptions(devices, chosen) {
   const sel = $('#sSpDevice');
   const names = devices.filter(d => !d.this_pc).map(d => d.name);
@@ -667,6 +684,7 @@ function spotifyFields() {
   return {
     spotify_client_id: $('#sSpClient').value.trim(), spotify_playlist: $('#sSpPlaylist').value.trim(),
     spotify_enabled: $('#sSpEnabled').checked, spotify_shuffle: $('#sSpShuffle').checked,
+    spotify_in_app: $('#sSpInApp').checked,
     spotify_volume: Math.max(0, Math.min(100, +$('#sSpVolume').value || 0)), spotify_device: $('#sSpDevice').value.trim(),
     spotify_fade_seconds: Math.max(0, Math.min(10, Math.round(+$('#sSpFade').value || 0))),
   };

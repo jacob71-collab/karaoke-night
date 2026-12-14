@@ -20,7 +20,9 @@ import urllib.request
 API = os.environ.get("KN_SPOTIFY_API", "https://api.spotify.com/v1")          # override only for testing
 ACCOUNTS = os.environ.get("KN_SPOTIFY_ACCOUNTS", "https://accounts.spotify.com")
 SCOPES = ("user-modify-playback-state user-read-playback-state user-read-currently-playing "
-          "playlist-read-private playlist-read-collaborative")
+          "playlist-read-private playlist-read-collaborative "
+          "streaming user-read-email user-read-private")   # the last three are for the in-app player
+IN_APP_NAME = "Karaoke Night"
 CALLBACK_PATH = "/spotify/callback"
 
 
@@ -63,6 +65,7 @@ class Spotify:
         self._pkce = {}              # state -> (verifier, redirect_uri)
         self.started_context = None  # playlist we started this session (so later we just resume)
         self.saved_volume = None     # the volume to fade back up to
+        self.sdk_device_id = None    # the in-app player's Spotify device, once the TV window has it ready
         try:
             with open(self.path, "r", encoding="utf-8") as f:
                 self.tokens = json.load(f)
@@ -77,6 +80,14 @@ class Spotify:
     @property
     def connected(self):
         return bool(self.tokens.get("refresh_token")) and self.tokens.get("client_id") == self.client_id
+
+    @property
+    def can_stream(self):
+        """Whether the sign-in allows the in-app player (needs the 'streaming' permission)."""
+        return self.connected and "streaming" in (self.tokens.get("scope") or "").split()
+
+    def access_token(self):
+        return self._access_token()
 
     @staticmethod
     def redirect_uri(port):
@@ -134,6 +145,7 @@ class Spotify:
                 "refresh_token": data.get("refresh_token") or self.tokens.get("refresh_token"),
                 "expires_at": time.time() + int(data.get("expires_in", 3600)),
                 "client_id": self.client_id,
+                "scope": data.get("scope") or self.tokens.get("scope", ""),
             })
             with open(self.path, "w", encoding="utf-8") as f:
                 json.dump(self.tokens, f)
@@ -233,6 +245,13 @@ class Spotify:
         Never falls back to some other device that happens to be active (an Echo, a phone...),
         so break music doesn't suddenly play in another room."""
         devs = [d for d in self.devices() if not d.get("is_restricted")]
+        # In-app player (inside the TV window), when it's switched on and ready.
+        if self.config["spotify_in_app"] and self.sdk_device_id:
+            for d in devs:
+                if d.get("id") == self.sdk_device_id:
+                    return d
+            return {"id": self.sdk_device_id, "name": IN_APP_NAME, "type": "Computer", "is_active": False,
+                    "supports_volume": True, "volume_percent": None}
         wanted = (self.config["spotify_device"] or "").strip().casefold()
         if wanted:
             for d in devs:
@@ -249,6 +268,9 @@ class Spotify:
         if computers:
             return next((d for d in computers if d.get("is_active")), computers[0])
         others = ", ".join(d.get("name", "?") for d in devs)
+        if self.config["spotify_in_app"]:
+            raise SpotifyError("The in-app Spotify player isn't ready (see Settings → Spotify), and the Spotify app "
+                               "isn't open on this PC either. Open the Spotify app here, or check the in-app player.")
         raise SpotifyError("Spotify isn't open on this PC. Open the Spotify app here and press ▶ again"
                            + (f", or choose one of your other devices ({others}) in Settings." if others else "."))
 

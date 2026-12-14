@@ -34,7 +34,8 @@ DEFAULTS = {
     "spotify_shuffle": True,
     "spotify_volume": 0,
     "spotify_fade_seconds": 3,     # fade the music out before a singer starts and back in afterwards (0 = off)           # Spotify volume % during breaks (0 = leave it as it is)
-    "spotify_device": "",          # name of the Spotify device to use (empty = this PC / the active one)
+    "spotify_device": "",
+    "spotify_in_app": False,       # experimental: play Spotify inside the TV window (no Spotify app needed)          # name of the Spotify device to use (empty = this PC / the active one)
     # Updates from GitHub
     "update_repo": "jacob71-collab/karaoke-night",
     "auto_check_updates": True,

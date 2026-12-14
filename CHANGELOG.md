@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.0
+- Experimental: play Spotify inside Karaoke Night. Turn on "Play inside Karaoke Night" in Settings → Spotify break music; the TV window becomes a Spotify player, so the Spotify app isn't needed. If it can't start, the app explains why and uses the Spotify app on this PC instead. Existing connections need to reconnect Spotify once to allow it.
+
 ## 1.2.6
 - Fixed "Expecting value: line 1 column 1" when starting a song with Spotify break music: Spotify sometimes replies in plain text, which the app now handles.
 - A Spotify problem can no longer stop a singer's song from starting; the music is paused without a fade if needed.

@@ -81,6 +81,7 @@ const conn = connect('display', msg => {
 });
 
 function sync() {
+  sdkSync(!!S.spotify_sdk);
   const n = S.now;
   if (n && n.media && (!cur || cur.perf_id !== n.perf_id)) start(n);
   else if (!n && cur) stopAll();
@@ -282,13 +283,73 @@ function checkYtStarted(token) {
   }, 4000);
 }
 
+// ------------------------------------------------------------------ in-app Spotify player (experimental)
+// Spotify's Web Playback SDK turns this window into a Spotify device, so break music plays here
+// without the Spotify app. The app controls it like any other device (play, pause, fades).
+const sdk = { started: false, player: null, deviceId: null, timer: null, retryAt: 0 };
+function sdkReport(state, extra = {}) { conn.send({ type: 'player', event: 'sdk', state, ...extra }); }
+function sdkSync(enabled) {
+  if (enabled && !sdk.started && Date.now() >= sdk.retryAt) startSdk();
+  else if (!enabled && sdk.started) {
+    try { sdk.player?.disconnect(); } catch {}
+    Object.assign(sdk, { started: false, player: null, deviceId: null });
+    sdkReport('off');
+  }
+}
+function startSdk() {
+  sdk.started = true;
+  sdkReport('starting', { message: 'Connecting to Spotify…' });
+  clearTimeout(sdk.timer);
+  sdk.timer = setTimeout(() => {
+    if (!sdk.deviceId) sdkReport('error', { message: "It didn't connect within 25 seconds. Spotify may not allow it for personal apps right now." });
+  }, 25000);
+  window.onSpotifyWebPlaybackSDKReady = () => {
+    const player = new Spotify.Player({
+      name: 'Karaoke Night',
+      volume: 1.0,
+      getOAuthToken: cb => fetch('/api/spotify/token').then(r => r.json()).then(d => cb(d.access_token)).catch(() => {}),
+    });
+    sdk.player = player;
+    player.addListener('ready', ({ device_id }) => {
+      clearTimeout(sdk.timer);
+      sdk.deviceId = device_id;
+      sdkReport('ready', { device_id, message: 'Ready' });
+    });
+    player.addListener('not_ready', () => { sdk.deviceId = null; sdkReport('starting', { message: 'Reconnecting…' }); });
+    const why = {
+      initialization_error: "This window can't run Spotify's player (its copy protection isn't supported here).",
+      authentication_error: 'Spotify refused the sign-in. Reconnect Spotify in Settings.',
+      account_error: 'Spotify says this account can’t use the in-app player (Premium is required).',
+      playback_error: "Spotify couldn't play here (often its copy protection isn't supported in this window).",
+    };
+    for (const ev of Object.keys(why)) {
+      player.addListener(ev, ({ message }) => { console.warn('Spotify SDK', ev, message); sdkReport('error', { message: why[ev] }); });
+    }
+    player.addListener('autoplay_failed', () => { $('#clickOverlay').hidden = false; });
+    player.connect().then(ok => { if (!ok) sdkReport('error', { message: 'Spotify\'s player could not connect.' }); });
+  };
+  if (window.Spotify?.Player) { window.onSpotifyWebPlaybackSDKReady(); return; }
+  const s = document.createElement('script');
+  s.src = 'https://sdk.scdn.co/spotify-player.js';
+  s.onerror = () => {
+    clearTimeout(sdk.timer);
+    s.remove();
+    sdk.started = false;
+    sdk.retryAt = Date.now() + 60000;      // try again in a minute, not on every update
+    sdkReport('error', { message: "Couldn't load Spotify's player. Check the internet connection." });
+  };
+  document.head.appendChild(s);
+}
+
 // ------------------------------------------------------------------ overlays
 function setNeedsClick(v) { needsClick = !!v && !!cur; $('#clickOverlay').hidden = !needsClick; }
+// (the Spotify player can also show the overlay when the browser blocks its sound)
 $('#clickOverlay').addEventListener('click', async () => {
   await Promise.race([engine.resume(), new Promise(r => setTimeout(r, 800))]).catch(() => {});
   const el = mainEl();
   if (el) el.play().catch(() => {});
   if (mode === 'youtube' && yt) yt.playVideo();
+  try { sdk.player?.activateElement(); } catch {}
   setNeedsClick(false);
 });
 

@@ -77,6 +77,7 @@ class KaraokeApp:
         self.break_info = {"state": "off", "track": "", "artist": "", "device": "", "error": ""}
         self._sp_poll_at = 0
         self._sp_last_error = ""
+        self.sdk = {"state": "off", "message": ""}   # in-app Spotify player status (reported by the TV window)
         self._fade_gen = 0           # bumps whenever a newer command should stop a fade-in
         self._starting = False       # a singer is being started (after the music fades out)
         self.tv = None               # TvWindow when running in app windows (set by main.py)
@@ -186,6 +187,8 @@ class KaraokeApp:
                 "tv_control": self.tv is not None,
                 "update": {"current": self.version, "latest": self.updater.latest, "installed": self.updater.installed},
                 "spotify": {"connected": self.spotify.connected, "enabled": bool(self.config["spotify_enabled"]),
+                            "in_app": bool(self.config["spotify_in_app"]), "can_stream": self.spotify.can_stream,
+                            "sdk": self.sdk,
                             "has_playlist": bool(parse_context(self.config["spotify_playlist"])),
                             "starting": self._starting,
                             **self.break_info},
@@ -201,6 +204,8 @@ class KaraokeApp:
             })
             return base
         base["now"] = self.now_payload(role == "display")
+        if role == "display":
+            base["spotify_sdk"] = bool(self.config["spotify_in_app"]) and self.spotify.can_stream
         base["upcoming"] = [{"singer": u["singer"], "title": u["item"].get("title"),
                              "artist": u["item"].get("artist")} for u in up[:12]]
         if role == "guest":
@@ -601,8 +606,33 @@ class KaraokeApp:
         await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
         await self.toast(text, ws)
 
+    async def handle_sdk(self, msg):
+        """Status of the in-app Spotify player, reported by the TV window."""
+        state, message = msg.get("state", "off"), msg.get("message", "")
+        before = self.sdk.get("state")
+        self.sdk = {"state": state, "message": message}
+        if state == "ready" and msg.get("device_id"):
+            self._sdk_last_error = None
+            self.spotify.sdk_device_id = msg["device_id"]
+            self.spotify.started_context = None
+            if before != "ready":
+                await self.toast("🎵 The in-app Spotify player is ready. Break music now plays from the TV window.")
+                if self.state.status != "playing" and self.sp_ready():
+                    self.break_on()
+        elif state in ("error", "off", "starting"):
+            if self.spotify.sdk_device_id and state != "starting":
+                self.spotify.sdk_device_id = None
+            if state == "error" and message != getattr(self, "_sdk_last_error", None):
+                self._sdk_last_error = message      # say each problem once, even if it keeps retrying
+                await self.toast(f"In-app Spotify player: {message} Using the Spotify app on this PC instead.",
+                                 level="error")
+        self.notify()
+
     async def handle_player(self, msg):
         ev = msg.get("event")
+        if ev == "sdk":
+            await self.handle_sdk(msg)
+            return
         now = self.state.now
         current = bool(now) and msg.get("perf_id") == now["perf_id"]
         if ev == "status" and current:
@@ -824,6 +854,17 @@ class KaraokeApp:
             except SpotifyError as e:
                 return JSONResponse({"error": str(e)}, 400)
 
+        @app.get("/api/spotify/token")
+        async def spotify_token(request: Request):
+            # Only the TV window asks for this, to run the in-app player.
+            if not (self.is_local(request.client) or self.config["remote_display"]):
+                return JSONResponse({"error": "forbidden"}, 403)
+            try:
+                token = await asyncio.get_running_loop().run_in_executor(self.sp_exec, self.spotify.access_token)
+            except SpotifyError as e:
+                return JSONResponse({"error": str(e)}, 400)
+            return JSONResponse({"access_token": token}, headers={"Cache-Control": "no-store"})
+
         @app.get("/api/spotify/devices")
         async def spotify_devices(request: Request):
             if not self.is_local(request.client):
@@ -879,6 +920,9 @@ class KaraokeApp:
             if (clean.get("spotify_playlist", self.config["spotify_playlist"]) != self.config["spotify_playlist"]
                     or clean.get("spotify_device", self.config["spotify_device"]) != self.config["spotify_device"]):
                 self.spotify.started_context = None   # start the new playlist from the top next break
+            if "spotify_in_app" in clean and not clean["spotify_in_app"]:
+                self.spotify.sdk_device_id = None
+                self.sdk = {"state": "off", "message": ""}
             folders_changed = "library_folders" in clean and clean["library_folders"] != self.config["library_folders"]
             self.config.update(clean)
             if folders_changed:

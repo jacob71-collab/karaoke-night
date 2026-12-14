@@ -100,6 +100,8 @@ With **Spotify Premium**, your playlist plays in the Spotify app between singers
 
 Open the **Spotify app** on the PC before the night starts, so the music has somewhere to play. In the host window, the green 🎵 bar shows the current track, with pause/play, next track, and an **Auto** switch to turn break music on or off.
 
+**Experimental: no Spotify app needed.** Tick **Play inside Karaoke Night** in the Spotify settings and click **Save**. If you connected Spotify before version 1.3.0, click **Disconnect** and **Connect Spotify** once more to give the extra permission. The TV window then becomes a Spotify player ("Karaoke Night") and the music plays from it. Spotify doesn't officially support its player in app windows like this one, so it may not work; Settings shows whether it's ready, and if it isn't, the app uses the Spotify app on this PC as before.
+
 If Spotify says your account "isn't registered" for the app, open your app in the Spotify developer dashboard → **User Management** and add your Spotify email.
 
 ## 7. Updates

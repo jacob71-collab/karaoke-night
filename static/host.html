@@ -209,6 +209,9 @@
         <div class="help" id="spPlaylistName"></div>
       </div>
       <label class="check"><input type="checkbox" id="sSpEnabled"> Play between singers</label>
+      <label class="check"><input type="checkbox" id="sSpInApp"> <span><b>Play inside Karaoke Night</b> (experimental): the TV window becomes a Spotify player, so the Spotify app isn't needed.
+        If it can't start, the app uses the Spotify app on this PC instead. <span id="spInAppStatus"></span></span></label>
+      <div class="notice" id="spReconnect" hidden>The in-app player needs one more Spotify permission. Click <b>Save</b>, then <b>Disconnect</b> and <b>Connect Spotify</b> again.</div>
       <label class="check"><input type="checkbox" id="sSpShuffle"> Shuffle</label>
       <div class="field"><label>Fade the music out before each singer and back in afterwards (seconds, 0 = no fade)</label><input type="number" id="sSpFade" min="0" max="10" style="width:120px"></div>
       <div class="row">
