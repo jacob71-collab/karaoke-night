@@ -84,11 +84,13 @@ Start from the best file you have. A purchased MP3 or a CD rip separates much mo
   3. Open **APIs & Services → Credentials → Create credentials → API key**, copy the key and paste it into Settings.
   The free quota allows about 100 searches a day.
 
+**Test plays:** some videos are blocked from playing outside youtube.com, and YouTube only says so once they start. So every requested video is quietly test-played on the TV window for about 10 seconds (muted and hidden). Videos that fail are removed straight away, and the guest's phone asks them to pick another version; videos that pass get a ✓. Keep the TV window open so the tests can run.
+
 YouTube videos play through YouTube's official player, so they need internet. Key change doesn't work for them, and some videos can't be played outside youtube.com because their owners don't allow it. The app tells you when that happens.
 
 ## 6. Spotify break music
 
-With **Spotify Premium**, your playlist plays in the Spotify app between singers. When you press Start, the music fades out over a few seconds before the singer's song begins, and it fades back in when the song ends. Change the fade length (or set 0 for no fade) in Settings. The music plays wherever Spotify plays on this PC, so set Windows' sound output to the TV or speakers.
+With **Spotify Premium**, whatever you're playing on Spotify keeps going between singers. When you press Start, the music fades out over a few seconds and pauses before the singer's song begins, and it continues (fading back in) when the song ends. Change the fade length (or set 0 for no fade) in Settings. The music plays wherever Spotify plays on this PC, so set Windows' sound output to the TV or speakers.
 
 **One-time setup (about 5 minutes):**
 1. Open <https://developer.spotify.com/dashboard> and log in with your Spotify account.
@@ -96,9 +98,9 @@ With **Spotify Premium**, your playlist plays in the Spotify app between singers
 3. Under **Redirect URIs**, add exactly `http://127.0.0.1:8765/spotify/callback`, then click **Add**.
 4. Tick **Web API**, accept the terms and click **Save**.
 5. Copy the app's **Client ID**. In Karaoke Night open **⚙ Settings → Spotify break music**, paste it, and click **Connect Spotify**. Log in and click **Agree**.
-6. Paste a playlist link (in Spotify: **… → Share → Copy link to playlist**) or click **My playlists**, then **Save**.
+6. Click **Save**.
 
-Open the **Spotify app** on the PC before the night starts, so the music has somewhere to play. In the host window, the green 🎵 bar shows the current track, with pause/play, next track, and an **Auto** switch to turn break music on or off.
+Before the night starts, just play something on Spotify (a playlist, an album, a radio station), on this PC or any of your devices. Karaoke Night pauses and continues it. To always use one device, choose it under **Play on**. In the host window, the green 🎵 bar shows the current track, with pause/play, next track, and an **Auto** switch to turn break music on or off.
 
 **Experimental: no Spotify app needed.** Tick **Play inside Karaoke Night** in the Spotify settings and click **Save**. If you connected Spotify before version 1.3.0, click **Disconnect** and **Connect Spotify** once more to give the extra permission. The TV window then becomes a Spotify player ("Karaoke Night") and the music plays from it. Spotify doesn't officially support its player in app windows like this one, so it may not work; Settings shows whether it's ready, and if it isn't, the app uses the Spotify app on this PC as before.
 

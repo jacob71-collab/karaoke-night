@@ -60,18 +60,28 @@ function render() {
   $('#ytHelp').textContent = S.youtube_search ? '' : 'Paste a link to a YouTube karaoke video.';
   $('#ytq').placeholder = S.youtube_search ? 'Search YouTube karaoke, or paste a link' : 'Paste a YouTube link';
   const mine = S.mine || [], pending = S.pending || [], declined = S.declined || [];
+  const bad = declined.filter(d => d.reason === 'unplayable').map(d => d.title).join('|');
+  if (bad && bad !== store.get('kn_seen_bad', '')) {
+    store.set('kn_seen_bad', bad);
+    toast(`“${declined.filter(d => d.reason === 'unplayable').pop().title}” can't play here. Please pick another version.`, 'error', 9000);
+    $$('.g-tabs button').forEach(x => x.classList.toggle('active', x.dataset.tab === 'mine'));
+    $$('.g-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-mine'));
+  }
   const forWho = who => who.toLowerCase() !== name.toLowerCase() ? ` · for ${esc(who)}` : '';
   $('#mineCount').textContent = (mine.length + pending.length) ? `(${mine.length + pending.length})` : '';
   const rows = [
     ...mine.map(m => `<li data-sid="${m.singer_id}" data-uid="${m.uid}">
       <span class="pos">#${m.position}</span>
-      <span class="grow"><b>${esc(m.title)}</b><br><span class="muted small">${esc(m.artist)}${forWho(m.singer)}</span></span>
+      <span class="grow"><b>${esc(m.title)}</b><br><span class="muted small">${m.yt === 'checking' ? '⏳ Checking this video plays here…' : m.yt === 'ok' ? '✓ Ready' : esc(m.artist)}${forWho(m.singer)}</span></span>
       <button class="ghost icon" data-act="remove" title="Remove">✕</button></li>`),
     ...pending.map(p => `<li data-rid="${p.id}">
       <span class="pos">⏳</span>
       <span class="grow"><b>${esc(p.title)}</b><br><span class="muted small">Waiting for the host to accept${forWho(p.singer)}</span></span>
       <button class="ghost icon" data-act="cancel" title="Cancel request">✕</button></li>`),
-    ...declined.map(d => `<li class="dim"><span class="pos" style="color:var(--dim)">✕</span>
+    ...declined.map(d => d.reason === 'unplayable'
+      ? `<li><span class="pos" style="color:var(--bad)">!</span>
+      <span class="grow"><s>${esc(d.title)}</s><br><span class="small" style="color:#ffb3bc">YouTube won't let this video play here, so it was removed. Please pick another version (try the 🎵 Songs tab or a different video).</span></span></li>`
+      : `<li class="dim"><span class="pos" style="color:var(--dim)">✕</span>
       <span class="grow"><s>${esc(d.title)}</s><br><span class="small">The host didn't add this one. Try another song!</span></span></li>`),
   ];
   $('#mine').innerHTML = rows.length ? rows.join('') : '<li class="dim">You haven\'t picked a song yet.</li>';

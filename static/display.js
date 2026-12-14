@@ -78,6 +78,7 @@ let stateAt = Date.now();
 const conn = connect('display', msg => {
   if (msg.type === 'state') { S = msg; stateAt = Date.now(); sync(); }
   else if (msg.type === 'cmd') command(msg);
+  else if (msg.type === 'yt_check') ytTest(msg.yt_id);
 });
 
 function sync() {
@@ -254,9 +255,7 @@ async function playYouTube(id, hint) {
           if (e.data === YT.PlayerState.PLAYING) { setNeedsClick(false); captionsOff(); }
         },
         onError: e => {
-          const why = { 2: 'the video link is invalid', 5: 'the video can\'t play here', 100: 'the video was removed or is private',
-            101: 'the video\'s owner doesn\'t allow it to be played in other apps', 150: 'the video\'s owner doesn\'t allow it to be played in other apps',
-            152: 'YouTube won\'t play this video in other apps', 153: 'YouTube won\'t play this video in other apps' }[e.data] || `YouTube error ${e.data}`;
+          const why = ytErrorText(e.data);
           if (mode === 'youtube') { report('error', { message: why, code: e.data }); flash(`Skipping: ${why}`); }
         },
       },
@@ -273,6 +272,45 @@ function captionsOff() {
   if (!yt) return;
   for (const mod of ['captions', 'cc']) { try { yt.unloadModule(mod); } catch {} }
   try { yt.setOption('captions', 'track', {}); } catch {}
+}
+
+function ytErrorText(code) {
+  return { 2: 'the video link is invalid', 5: 'the video can\'t play here', 100: 'the video was removed or is private',
+    101: 'the video\'s owner doesn\'t allow it to be played in other apps', 150: 'the video\'s owner doesn\'t allow it to be played in other apps',
+    152: 'YouTube won\'t play this video in other apps', 153: 'YouTube won\'t play this video in other apps' }[code] || `YouTube error ${code}`;
+}
+
+// Test-play a requested video: muted and hidden, for 10 seconds, so blocked videos are caught
+// long before the singer's turn (some only fail once they start playing).
+let testPlayer = null, testVid = null, testTimer = null;
+async function ytTest(vid) {
+  if (testVid) return;                       // one test at a time; the app sends the next when this one reports
+  testVid = vid;
+  let reported = false;
+  const done = (result, extra = {}) => {
+    if (reported) return;
+    reported = true;
+    clearTimeout(testTimer);
+    try { testPlayer?.destroy(); } catch {}
+    testPlayer = null; testVid = null;
+    $('#ytTest').innerHTML = '<div id="ytTestPlayer"></div>';
+    conn.send({ type: 'player', event: 'yt_check', yt_id: vid, result, ...extra });
+  };
+  try { await loadYouTubeApi(); } catch { done('unknown'); return; }
+  testTimer = setTimeout(() => done('unknown'), 40000);
+  let started = false;
+  testPlayer = new YT.Player('ytTestPlayer', {
+    videoId: vid, width: 400, height: 225,
+    playerVars: { autoplay: 1, mute: 1, controls: 0, playsinline: 1, rel: 0, cc_load_policy: 0, origin: location.origin },
+    events: {
+      onReady: e => { e.target.mute(); e.target.playVideo(); },
+      onStateChange: e => {
+        if (e.data === YT.PlayerState.PLAYING && !started) { started = true; setTimeout(() => done('ok'), 10000); }
+        if (e.data === YT.PlayerState.ENDED) done('ok');
+      },
+      onError: e => done('bad', { code: e.data, message: ytErrorText(e.data) }),
+    },
+  });
 }
 
 function checkYtStarted(token) {

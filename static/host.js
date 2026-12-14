@@ -67,6 +67,13 @@ function render() {
     : 'Paste a YouTube link to queue it. To <b>search</b> YouTube here, add a free API key in ⚙ Settings.';
 }
 
+// YouTube test-play status: ✓ plays here, ⏳ still being tested
+function ytBadge(st) {
+  if (st === 'ok') return ' <span class="badge" style="color:var(--good);border-color:#1f5541" title="Test-played: works here">✓</span>';
+  if (st === 'checking') return ' <span class="badge" title="Being test-played to make sure YouTube allows it here">⏳ testing</span>';
+  return '';
+}
+
 function renderUpdate() {
   const u = S.update || {};
   const b = $('#btnUpdate');
@@ -109,7 +116,7 @@ function renderRequests() {
       <div class="grow" style="min-width:0">
         <div class="who ellipsis">${esc(r.name)}</div>
         <div class="song ellipsis" title="${esc(r.title)} · ${esc(r.artist)}">${esc(r.title)} · ${esc(r.artist)}
-          ${r.kind === 'youtube' ? '<span class="badge youtube">YT</span>' : ''}</div>
+          ${r.kind === 'youtube' ? '<span class="badge youtube">YT</span>' + ytBadge(r.yt) : ''}</div>
       </div>
       <button class="icon ok" data-act="accept" title="Accept: add to the queue">✓</button>
       <button class="icon no" data-act="decline" title="Decline">✕</button>
@@ -160,7 +167,7 @@ function renderSingers() {
       </div>
       <div class="singer-queue">
         ${q.length ? q.map(it => `<div class="qitem" data-uid="${it.uid}">
-            <span class="badge ${it.kind}">${KIND_LABEL[it.kind] || ''}</span>
+            <span class="badge ${it.kind}">${KIND_LABEL[it.kind] || ''}</span>${ytBadge(it.yt)}
             <span class="grow ellipsis" title="${esc(it.title)} – ${esc(it.artist)}">${esc(it.title)} <span class="dim">· ${esc(it.artist)}</span></span>
             <button class="ghost icon" data-act="playnow" title="Play this now">▶</button>
             <button class="ghost icon" data-act="sup" title="Move up">▲</button>
@@ -352,7 +359,6 @@ function renderBreak() {
   const singing = !!S.now;
   const label = sp.track ? `<span class="t">${esc(sp.track)}</span> <span class="dim">· ${esc(sp.artist)}</span>` : '<span class="dim">Nothing playing</span>';
   const status = !sp.enabled ? 'Break music is off'
-    : !sp.has_playlist ? 'Add a playlist link in ⚙ Settings'
     : singing ? 'Paused while someone sings'
     : sp.state === 'playing' ? 'Playing between singers' : 'Paused';
   if (sp.in_app && sp.sdk?.state === 'ready' && !sp.error && sp.device === 'Karaoke Night') sp.device = 'in the TV window';
@@ -362,7 +368,7 @@ function renderBreak() {
       <div class="ellipsis">${label}</div>
       <div class="small ${sp.error ? '' : 'muted'}" style="${sp.error ? 'color:#ffb3bc' : ''}">${esc(sp.error || status)}${sp.device && !sp.error ? ` · ${esc(sp.device)}` : ''}</div>
     </div>
-    <label class="approve-toggle" style="margin:0" title="Play your playlist automatically between singers"><input type="checkbox" id="breakOn" ${sp.enabled ? 'checked' : ''}> Auto</label>
+    <label class="approve-toggle" style="margin:0" title="Pause Spotify for each singer and continue it afterwards"><input type="checkbox" id="breakOn" ${sp.enabled ? 'checked' : ''}> Auto</label>
     ${sp.state === 'playing' ? '<button class="icon" data-b="pause" title="Pause Spotify">❚❚</button>' : `<button class="icon" data-b="play" title="Play break music" ${singing ? 'disabled' : ''}>▶</button>`}
     <button class="icon" data-b="next" title="Next track">⏭</button>
   </div>`;
@@ -381,7 +387,7 @@ function renderUpnext() {
   $('#upnext').innerHTML = up.length ? up.map((u, i) => `<li data-sid="${u.singer_id}" data-uid="${u.uid}">
       <span class="n">${i + 1}</span><span class="who ellipsis">${esc(u.singer)}</span>
       <span class="grow ellipsis">${esc(u.title)} <span class="dim">· ${esc(u.artist)}</span></span>
-      ${u.source === 'youtube' ? '<span class="badge youtube">YT</span>' : ''}
+      ${u.source === 'youtube' ? '<span class="badge youtube">YT</span>' + ytBadge(u.yt) : ''}
       <button class="ghost icon playnow" title="Play this now">▶</button></li>`).join('')
     : '<li class="dim">Nobody is waiting.</li>';
   $('#history').innerHTML = S.history.length ? S.history.map(h => `<li><span class="who ellipsis">${esc(h.singer)}</span><span class="grow ellipsis dim">${esc(h.title)} · ${esc(h.artist)}</span></li>`).join('')
@@ -647,9 +653,7 @@ async function loadSettings() {
   renderRemote();
   $('#sAutoUpd').checked = !!s.auto_check_updates;
   $('#sSpClient').value = s.spotify_client_id || '';
-  $('#sSpPlaylist').value = s.spotify_playlist || '';
   $('#sSpEnabled').checked = !!s.spotify_enabled;
-  $('#sSpShuffle').checked = !!s.spotify_shuffle;
   $('#sSpInApp').checked = !!s.spotify_in_app;
   renderInAppStatus();
   $('#sSpVolume').value = s.spotify_volume || 0;
@@ -699,9 +703,10 @@ $('#sSpInApp').addEventListener('change', renderInAppStatus);
 function setDeviceOptions(devices, chosen) {
   const sel = $('#sSpDevice');
   const names = devices.filter(d => !d.this_pc).map(d => d.name);
-  if (chosen && !names.includes(chosen)) names.push(chosen);
-  sel.innerHTML = '<option value="">This PC\'s Spotify app (recommended)</option>'
-    + names.map(n => `<option value="${esc(n)}">${esc(n)}${devices.some(d => d.name === n) ? '' : ' (not available right now)'}</option>`).join('');
+  if (chosen && chosen !== '__this_pc__' && !names.includes(chosen)) names.push(chosen);
+  sel.innerHTML = '<option value="">Wherever Spotify is already playing</option>'
+    + '<option value="__this_pc__">Always this PC\'s Spotify app</option>'
+    + names.map(n => `<option value="${esc(n)}">Always ${esc(n)}${devices.some(d => d.name === n) ? '' : ' (not available right now)'}</option>`).join('');
   sel.value = chosen;
 }
 async function loadSpotifyDevices(chosen) {
@@ -709,8 +714,8 @@ async function loadSpotifyDevices(chosen) {
 }
 function spotifyFields() {
   return {
-    spotify_client_id: $('#sSpClient').value.trim(), spotify_playlist: $('#sSpPlaylist').value.trim(),
-    spotify_enabled: $('#sSpEnabled').checked, spotify_shuffle: $('#sSpShuffle').checked,
+    spotify_client_id: $('#sSpClient').value.trim(),
+    spotify_enabled: $('#sSpEnabled').checked,
     spotify_in_app: $('#sSpInApp').checked,
     spotify_volume: Math.max(0, Math.min(100, +$('#sSpVolume').value || 0)), spotify_device: $('#sSpDevice').value.trim(),
     spotify_fade_seconds: Math.max(0, Math.min(10, Math.round(+$('#sSpFade').value || 0))),
@@ -725,7 +730,6 @@ async function loadSpotifyStatus() {
     $('#spDisconnect').hidden = !st.connected;
     $('#spStatus').innerHTML = st.connected ? `<span style="color:var(--good)">● Connected${st.profile ? ' as ' + esc(st.profile.name) : ''}</span>`
       : '<span class="dim">Not connected</span>';
-    $('#spPlaylistName').textContent = st.playlist_name ? `Playlist: ${st.playlist_name}` : '';
   } catch {}
 }
 $('#spConnect').addEventListener('click', async () => {
@@ -736,32 +740,10 @@ $('#spConnect').addEventListener('click', async () => {
 $('#spDisconnect').addEventListener('click', async () => {
   await postJSON('/api/spotify/disconnect', {}); toast('Spotify disconnected.'); loadSpotifyStatus();
 });
-$('#spPick').addEventListener('click', async () => {
-  const sel = $('#spPlaylists');
-  try {
-    const { playlists } = await getJSON('/api/spotify/playlists');
-    if (!playlists.length) { toast('No playlists found. Paste a playlist link instead.'); return; }
-    const opt = p => `<option value="${esc(p.uri)}">${esc(p.name)}${p.mine ? '' : (p.owner ? ` · by ${esc(p.owner)}` : '')}${p.tracks ? ` (${p.tracks})` : ''}</option>`;
-    const sortName = (a, b) => a.name.localeCompare(b.name);
-    const mine = playlists.filter(p => p.mine).sort(sortName);
-    const saved = playlists.filter(p => !p.mine && !p.spotify_made).sort(sortName);
-    const blocked = playlists.filter(p => !p.mine && p.spotify_made).sort(sortName);
-    sel.innerHTML = `<option value="">Choose a playlist (${mine.length + saved.length})…</option>`
-      + (mine.length ? `<optgroup label="Made by you">${mine.map(opt).join('')}</optgroup>` : '')
-      + (saved.length ? `<optgroup label="Saved playlists">${saved.map(opt).join('')}</optgroup>` : '')
-      + (blocked.length ? `<optgroup label="Made by Spotify: Spotify doesn't let apps play these">${blocked.map(p => opt(p).replace('<option', '<option disabled')).join('')}</optgroup>` : '');
-    sel.hidden = false;
-  } catch (e) { toast(`${e.message} You can paste a playlist link instead.`, 'error'); }
-});
-$('#spPlaylists').addEventListener('change', e => {
-  if (!e.target.value) return;
-  $('#sSpPlaylist').value = e.target.value;
-  $('#spPlaylistName').textContent = `Playlist: ${e.target.selectedOptions[0].textContent.replace(/ \(\d+\)$/, '')}`;
-});
 // Coming back from Spotify's sign-in page
 {
   const qs = new URLSearchParams(location.search);
-  if (qs.get('spotify') === 'connected') toast('Spotify connected! 🎵 Your playlist plays between singers.');
+  if (qs.get('spotify') === 'connected') toast('Spotify connected! 🎵 Whatever you play on Spotify now pauses for each singer.');
   if (qs.get('spotify_error')) toast(qs.get('spotify_error'), 'error');
   if (qs.has('spotify') || qs.has('spotify_error')) history.replaceState(null, '', '/host');
 }

@@ -29,9 +29,9 @@ DEFAULTS = {
     "use_directml": False,
     # Spotify break music (needs Spotify Premium and your own free Spotify developer app).
     "spotify_client_id": "",
-    "spotify_playlist": "",        # playlist link, e.g. https://open.spotify.com/playlist/...
-    "spotify_enabled": True,       # play it between singers (once connected and a playlist is set)
-    "spotify_shuffle": True,
+    "spotify_playlist": "",        # no longer used (break music continues whatever Spotify is playing)
+    "spotify_enabled": True,       # pause/continue Spotify around each singer (once connected)
+    "spotify_shuffle": True,       # no longer used
     "spotify_volume": 0,
     "spotify_fade_seconds": 3,     # fade the music out before a singer starts and back in afterwards (0 = off)           # Spotify volume % during breaks (0 = leave it as it is)
     "spotify_device": "",

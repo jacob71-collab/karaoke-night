@@ -198,7 +198,7 @@
     </div>
     <div class="sp-box">
       <div class="row"><b class="grow">🎵 Spotify break music</b><span class="small" id="spStatus"></span></div>
-      <div class="help">Plays your playlist in the Spotify app between singers and pauses it when a song starts. Needs Spotify Premium.</div>
+      <div class="help">Keeps whatever you're playing on Spotify going between singers: it fades out and pauses when a song starts, and fades back in when the song ends. Needs Spotify Premium.</div>
       <details id="spSetup">
         <summary class="small">One-time setup (about 5 minutes)</summary>
         <ol class="help sp-steps">
@@ -211,21 +211,15 @@
       </details>
       <div class="field"><label>Client ID</label><input type="text" id="sSpClient" autocomplete="off" placeholder="32 letters and numbers from your Spotify app"></div>
       <div class="row"><button id="spConnect" class="primary">Connect Spotify</button><button id="spDisconnect" hidden>Disconnect</button><span class="grow"></span></div>
-      <div class="field"><label>Playlist link</label>
-        <div class="row"><input type="text" id="sSpPlaylist" placeholder="https://open.spotify.com/playlist/…" autocomplete="off"><button id="spPick" title="Choose from your playlists">My playlists</button></div>
-        <select id="spPlaylists" hidden></select>
-        <div class="help" id="spPlaylistName"></div>
-      </div>
-      <label class="check"><input type="checkbox" id="sSpEnabled"> Play between singers</label>
+      <label class="check"><input type="checkbox" id="sSpEnabled"> Pause for each singer and continue afterwards</label>
       <label class="check"><input type="checkbox" id="sSpInApp"> <span><b>Play inside Karaoke Night</b> (experimental): the TV window becomes a Spotify player, so the Spotify app isn't needed.
         If it can't start, the app uses the Spotify app on this PC instead. <span id="spInAppStatus"></span></span></label>
       <div class="notice" id="spReconnect" hidden>The in-app player needs one more Spotify permission. Click <b>Save</b>, then <b>Disconnect</b> and <b>Connect Spotify</b> again.</div>
-      <label class="check"><input type="checkbox" id="sSpShuffle"> Shuffle</label>
       <div class="field"><label>Fade the music out before each singer and back in afterwards (seconds, 0 = no fade)</label><input type="number" id="sSpFade" min="0" max="10" style="width:120px"></div>
       <div class="row">
         <div class="field grow"><label>Spotify volume during breaks (%, 0 = don't change)</label><input type="number" id="sSpVolume" min="0" max="100"></div>
         <div class="field grow"><label>Play on</label>
-          <select id="sSpDevice"><option value="">This PC's Spotify app</option></select></div>
+          <select id="sSpDevice"><option value="">Wherever Spotify is already playing</option></select></div>
       </div>
     </div>
     <label class="check"><input type="checkbox" id="sRemote"> Allow the TV display to open on another device (e.g. a smart-TV browser at <span id="pRemote"></span>display)</label>

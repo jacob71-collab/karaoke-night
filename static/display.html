@@ -19,6 +19,7 @@
      pausing the video or waking YouTube's hover controls. Nothing visual is covered. */
   #ytWrap > #ytShield { position: absolute; inset: 0; z-index: 2; background: transparent; }
   #ytWrap > iframe { position: absolute; inset: 0; }
+  #ytTest { position: fixed; right: 0; bottom: 0; width: 400px; height: 225px; opacity: 0; z-index: -1; pointer-events: none; }
   #cdgWrap { display: grid; place-items: center; background: #000; }
   #cdg { width: min(100vw, calc(100vh * 300 / 216)); height: auto; aspect-ratio: 300 / 216; }
 
@@ -97,6 +98,8 @@
 <body>
   <div class="layer" id="videoLayer" hidden><video id="video" playsinline preload="auto"></video></div>
   <div class="layer" id="cdgWrap" hidden><canvas id="cdg"></canvas></div>
+  <!-- Hidden, muted player that test-plays requested YouTube videos (covered by everything else) -->
+  <div id="ytTest" aria-hidden="true"><div id="ytTestPlayer"></div></div>
   <div class="layer" id="ytWrap" hidden><div id="ytPlayer"></div><div id="ytShield"></div></div>
   <div class="layer" id="audioStage" hidden>
     <div class="aurora"></div>

@@ -27,7 +27,7 @@ from . import online
 from .config import Config, DEFAULTS
 from .creator import INPUT_EXT, MODES, AutoImporter, Creator
 from .library import Library, song_id_for
-from .spotify import SPOTIFY_MADE_MSG, Spotify, SpotifyError, is_spotify_made, parse_context
+from .spotify import Spotify, SpotifyError
 from .state import State
 from .tunnel import Tunnel
 from .updater import RESTART_EXIT_CODE, Updater
@@ -65,6 +65,12 @@ class KaraokeApp:
         # YouTube videos that refused to play here; hidden from searches from then on.
         self.yt_blocked_path = os.path.join(self.data_dir, "youtube_blocked.json")
         self.yt_blocked = set(self._load_json(self.yt_blocked_path, []))
+        # YouTube videos that passed a test play here (id -> when), so they aren't tested again for 30 days.
+        self.yt_ok_path = os.path.join(self.data_dir, "youtube_ok.json")
+        self.yt_ok = {k: v for k, v in self._load_json(self.yt_ok_path, {}).items() if time.time() - v < 30 * 86400}
+        self.yt_unknown = set()      # tests that couldn't finish (e.g. no internet); not blocked, just unverified
+        self.yt_queue = []           # videos waiting to be test-played by the TV window
+        self.yt_testing = None       # (video id, when the test started)
         self.library = Library(lambda: [self.library_dir] + [f for f in self.config["library_folders"] if f])
         self.state = State(os.path.join(self.data_dir, "state.json"))
         self.loop = None
@@ -113,6 +119,91 @@ class KaraokeApp:
 
     def lan_url(self):
         return f"http://{lan_ip()}:{self.port}/"
+
+    # ------------------------------------------------------------------ YouTube test plays
+    def yt_state(self, item):
+        """'ok' (tested, plays here), 'checking' (test pending) or None (not YouTube / couldn't test)."""
+        if item.get("source") != "youtube":
+            return None
+        vid = item.get("yt_id")
+        if vid in self.yt_ok:
+            return "ok"
+        if vid in self.yt_unknown or vid in self.yt_blocked:
+            return None
+        return "checking"
+
+    def queue_yt_check(self, vid):
+        if not vid or vid in self.yt_ok or vid in self.yt_blocked or vid in self.yt_unknown:
+            return
+        if vid in self.yt_queue or (self.yt_testing and self.yt_testing[0] == vid):
+            return
+        self.yt_queue.append(vid)
+        if self.loop:
+            self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._dispatch_yt_check()))
+
+    async def _dispatch_yt_check(self):
+        """Ask the TV window to test-play the next video (one at a time)."""
+        if self.yt_testing:
+            vid, started = self.yt_testing
+            if time.time() - started < 50:
+                return
+            self.yt_unknown.add(vid)                 # the test never reported back: leave it unverified
+            self.yt_testing = None
+            self.notify()
+        while self.yt_queue:
+            vid = self.yt_queue[0]
+            if vid in self.yt_ok or vid in self.yt_blocked or not self._yt_still_wanted(vid):
+                self.yt_queue.pop(0)
+                continue
+            display = next((ws for ws, i in self.clients.items() if i["role"] == "display" and i.get("hello")), None)
+            if not display:
+                return                               # tried again when the TV window connects
+            self.yt_queue.pop(0)
+            self.yt_testing = (vid, time.time())
+            with contextlib.suppress(Exception):
+                await display.send_json({"type": "yt_check", "yt_id": vid})
+            return
+
+    def _yt_still_wanted(self, vid):
+        st = self.state
+        return (any(it.get("yt_id") == vid for s in st.singers for it in s["queue"])
+                or any(r["item"].get("yt_id") == vid for r in st.requests))
+
+    async def handle_yt_result(self, msg):
+        vid, result = msg.get("yt_id"), msg.get("result")
+        if not self.yt_testing or self.yt_testing[0] != vid:
+            return
+        self.yt_testing = None
+        if result == "ok":
+            self.yt_ok[vid] = time.time()
+            with open(self.yt_ok_path, "w", encoding="utf-8") as f:
+                json.dump(self.yt_ok, f)
+        elif result == "bad":
+            self.block_youtube(vid)
+            await self._remove_unplayable(vid, str(msg.get("message") or "YouTube won't play it here").rstrip("."))
+        else:
+            self.yt_unknown.add(vid)
+        self.notify()
+        await self._dispatch_yt_check()
+
+    async def _remove_unplayable(self, vid, reason):
+        """Take a video that failed its test out of every list, and tell whoever picked it."""
+        st = self.state
+        removed = []
+        for s in st.singers:
+            for it in [it for it in s["queue"] if it.get("yt_id") == vid]:
+                st.remove_song(s["id"], it["uid"])
+                removed.append((s["name"], it))
+        for r in [r for r in st.requests if r["item"].get("yt_id") == vid]:
+            st.take_request(r["id"])
+            removed.append((r["name"], dict(r["item"], added_by=r.get("token"))))
+        for name, it in removed:
+            self.declined.append({"token": it.get("added_by"), "singer": name, "title": it.get("title"),
+                                  "at": time.time(), "reason": "unplayable"})
+            await self.toast(f"Removed “{it.get('title')}” for {name}: a test play showed {reason}. "
+                             f"{'They were told on their phone to pick another version.' if it.get('added_by') not in (None, 'host', 'guest') else 'Pick another version for them.'}",
+                             level="error")
+        self.declined = self.declined[-200:]
 
     def guest_url(self):
         """What the QR code points to: the public link when it's up, otherwise this Wi-Fi."""
@@ -179,6 +270,7 @@ class KaraokeApp:
                 raise Problem("That doesn't look like a YouTube video.")
             if yt in self.yt_blocked:
                 raise Problem("That YouTube video can't be played outside YouTube. Try another version.")
+            self.queue_yt_check(yt)
             return {"source": "youtube", "yt_id": yt, "kind": "youtube",
                     "title": (song.get("title") or "YouTube video")[:150],
                     "artist": (song.get("channel") or song.get("artist") or "YouTube")[:80]}
@@ -214,11 +306,13 @@ class KaraokeApp:
                 "now": self.now_payload(True),
                 "upcoming": [{"singer": u["singer"], "singer_id": u["singer_id"], "title": u["item"].get("title"),
                               "artist": u["item"].get("artist"), "uid": u["item"]["uid"],
-                              "source": u["item"].get("source")} for u in up],
-                "singers": [{"id": s["id"], "name": s["name"], "queue": s["queue"]} for s in st.singers],
+                              "source": u["item"].get("source"), "yt": self.yt_state(u["item"])} for u in up],
+                "singers": [{"id": s["id"], "name": s["name"],
+                             "queue": [dict(it, yt=self.yt_state(it)) for it in s["queue"]]} for s in st.singers],
                 "next_id": st.next_id,
                 "requests": [{"id": r["id"], "name": r["name"], "title": r["item"].get("title"),
-                              "artist": r["item"].get("artist"), "kind": r["item"].get("kind"), "at": r["at"]}
+                              "artist": r["item"].get("artist"), "kind": r["item"].get("kind"), "at": r["at"],
+                              "yt": self.yt_state(r["item"])}
                              for r in st.requests],
                 "approve_requests": bool(self.config["approve_requests"]),
                 "tv_control": self.tv is not None,
@@ -228,7 +322,6 @@ class KaraokeApp:
                 "spotify": {"connected": self.spotify.connected, "enabled": bool(self.config["spotify_enabled"]),
                             "in_app": bool(self.config["spotify_in_app"]), "can_stream": self.spotify.can_stream,
                             "sdk": self.sdk,
-                            "has_playlist": bool(parse_context(self.config["spotify_playlist"])),
                             "starting": self._starting,
                             **self.break_info},
                 "jobs": self.creator.public_jobs(),
@@ -255,13 +348,13 @@ class KaraokeApp:
                 if token and u["item"].get("added_by") == token:
                     mine.append({"singer": u["singer"], "singer_id": u["singer_id"], "uid": u["item"]["uid"],
                                  "title": u["item"].get("title"), "artist": u["item"].get("artist"),
-                                 "position": pos + 1})
+                                 "position": pos + 1, "yt": self.yt_state(u["item"])})
             base["mine"] = mine
             base["pending"] = [{"id": r["id"], "singer": r["name"], "title": r["item"].get("title"),
-                                "artist": r["item"].get("artist")}
+                                "artist": r["item"].get("artist"), "yt": self.yt_state(r["item"])}
                                for r in st.requests if token and r.get("token") == token]
             cutoff = time.time() - 1800
-            base["declined"] = [{"title": d["title"], "singer": d["singer"]} for d in self.declined
+            base["declined"] = [{"title": d["title"], "singer": d["singer"], "reason": d.get("reason")} for d in self.declined
                                 if token and d["token"] == token and d["at"] > cutoff]
             base["approve"] = bool(self.config["approve_requests"])
             base["youtube"] = bool(self.config["guest_youtube"])
@@ -325,6 +418,9 @@ class KaraokeApp:
                 self.notify()
             with contextlib.suppress(Exception):
                 await self._poll_spotify()
+            if self.yt_queue or self.yt_testing:
+                with contextlib.suppress(Exception):
+                    await self._dispatch_yt_check()
             if self.config["auto_check_updates"] and time.time() > next_update_check and not self.updater.installed:
                 next_update_check = time.time() + 6 * 3600
                 with contextlib.suppress(Exception):
@@ -353,8 +449,7 @@ class KaraokeApp:
 
     # ------------------------------------------------------------------ Spotify break music
     def sp_ready(self):
-        return (bool(self.config["spotify_enabled"]) and self.spotify.connected
-                and bool(parse_context(self.config["spotify_playlist"])))
+        return bool(self.config["spotify_enabled"]) and self.spotify.connected
 
     async def _sp(self, fn, *args):
         try:
@@ -374,12 +469,8 @@ class KaraokeApp:
             raise SpotifyError(f"Something went wrong talking to Spotify ({e}).") from e
 
     def break_on(self, force=False):
-        """Start the playlist (between singers)."""
+        """Continue whatever Spotify was playing (between singers)."""
         if not (self.sp_ready() or (force and self.spotify.connected)):
-            return
-        ctx = parse_context(self.config["spotify_playlist"])
-        if not ctx:
-            asyncio.ensure_future(self.toast("Add a Spotify playlist link in Settings first.", level="error"))
             return
 
         self._fade_gen += 1
@@ -389,15 +480,14 @@ class KaraokeApp:
             vol = int(self.config["spotify_volume"] or 0) or None
             fade = float(self.config["spotify_fade_seconds"] or 0)
             with contextlib.suppress(SpotifyError):
-                device = await self._sp(self.spotify.play_break, ctx, bool(self.config["spotify_shuffle"]), vol,
-                                        fade, lambda: self._fade_gen != gen)
+                device = await self._sp(self.spotify.resume_break, vol, fade, lambda: self._fade_gen != gen)
                 self.break_info.update(state="playing", device=device or "")
                 self._sp_poll_at = 0
                 self.notify()
         asyncio.ensure_future(go())
 
     def break_off(self, force=False):
-        """Pause the playlist (a singer is starting)."""
+        """Pause the music (a singer is starting)."""
         if not ((self.config["spotify_enabled"] or force) and self.spotify.connected):
             return
 
@@ -665,7 +755,6 @@ class KaraokeApp:
         if state == "ready" and msg.get("device_id"):
             self._sdk_last_error = None
             self.spotify.sdk_device_id = msg["device_id"]
-            self.spotify.started_context = None
             if before != "ready":
                 await self.toast("🎵 The in-app Spotify player is ready. Break music now plays from the TV window.")
                 if self.state.status != "playing" and self.sp_ready():
@@ -683,6 +772,9 @@ class KaraokeApp:
         ev = msg.get("event")
         if ev == "sdk":
             await self.handle_sdk(msg)
+            return
+        if ev == "yt_check":
+            await self.handle_yt_result(msg)
             return
         now = self.state.now
         current = bool(now) and msg.get("perf_id") == now["perf_id"]
@@ -724,6 +816,9 @@ class KaraokeApp:
             await self.loop.run_in_executor(None, self.library.scan)
             if self.config["remote_guests"]:
                 self.tunnel.start()
+            for vid in {it.get("yt_id") for sg in self.state.singers for it in sg["queue"]} | \
+                    {r["item"].get("yt_id") for r in self.state.requests}:
+                self.queue_yt_check(vid)
             ticker = asyncio.ensure_future(self._ticker())
             yield
             ticker.cancel()
@@ -900,25 +995,12 @@ class KaraokeApp:
             if not self.is_local(request):
                 return JSONResponse({"error": "forbidden"}, 403)
             out = {"client_id_set": bool(self.spotify.client_id), "connected": self.spotify.connected,
-                   "redirect_uri": self.spotify.redirect_uri(self.port), "profile": None, "playlist_name": None}
+                   "redirect_uri": self.spotify.redirect_uri(self.port), "profile": None}
             if self.spotify.connected:
                 loop = asyncio.get_running_loop()
                 with contextlib.suppress(Exception):
                     out["profile"] = await loop.run_in_executor(self.sp_exec, self.spotify.profile)
-                ctx = parse_context(self.config["spotify_playlist"])
-                if ctx:
-                    with contextlib.suppress(Exception):
-                        out["playlist_name"] = await loop.run_in_executor(self.sp_exec, self.spotify.context_name, ctx)
             return out
-
-        @app.get("/api/spotify/playlists")
-        async def spotify_playlists(request: Request):
-            if not self.is_local(request):
-                return JSONResponse({"error": "forbidden"}, 403)
-            try:
-                return {"playlists": await asyncio.get_running_loop().run_in_executor(self.sp_exec, self.spotify.playlists)}
-            except SpotifyError as e:
-                return JSONResponse({"error": str(e)}, 400)
 
         @app.get("/api/spotify/token")
         async def spotify_token(request: Request):
@@ -983,9 +1065,6 @@ class KaraokeApp:
                     clean[k] = [str(x).strip() for x in v if str(x).strip()]
                 else:
                     clean[k] = str(v).strip()
-            if (clean.get("spotify_playlist", self.config["spotify_playlist"]) != self.config["spotify_playlist"]
-                    or clean.get("spotify_device", self.config["spotify_device"]) != self.config["spotify_device"]):
-                self.spotify.started_context = None   # start the new playlist from the top next break
             if "spotify_in_app" in clean and not clean["spotify_in_app"]:
                 self.spotify.sdk_device_id = None
                 self.sdk = {"state": "off", "message": ""}
@@ -995,9 +1074,7 @@ class KaraokeApp:
                 await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
             self.notify()
             missing = [f for f in self.config["library_folders"] if not os.path.isdir(f)]
-            ctx = parse_context(self.config["spotify_playlist"])
-            warning = SPOTIFY_MADE_MSG if ctx and is_spotify_made(ctx) else None
-            return {"ok": True, "missing_folders": missing, "spotify_warning": warning}
+            return {"ok": True, "missing_folders": missing}
 
         parts = {"media": "media", "cdg": "cdg", "lyrics": "lyrics", "vocals": "vocals"}
 
@@ -1040,6 +1117,8 @@ class KaraokeApp:
                             role = "guest"
                         info.update(role=role, token=(msg.get("token") or None), hello=True)
                         await ws.send_json(self.payload(info))
+                        if role == "display":
+                            asyncio.ensure_future(self._dispatch_yt_check())   # tests waiting for a TV window
                         self.notify()
                     elif t == "action" and info["role"] == "host":
                         await self.handle_action(msg, ws)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.0
+- Spotify break music now simply continues whatever Spotify is already playing (on the device it's playing on), fading out for each singer and back in afterwards. The playlist picker and shuffle option are gone. "Play on" can still force this PC or a specific device.
+- YouTube test plays: every requested YouTube video is test-played (muted, hidden) on the TV window for about 10 seconds. Videos that YouTube blocks are removed from the queue right away and the guest's phone asks them to pick another version; videos that pass show ✓.
+
 ## 1.4.0
 - Guests from anywhere: turn it on in Settings and the QR code works on any phone, even on mobile data, through a free Cloudflare link (no account needed). Only the guest page is reachable through the link; host controls, the TV screen, settings and your Spotify sign-in are not. Guests using the link need a 4-digit code shown on the TV (scanning the QR fills it in). The link changes each time Karaoke Night starts.
 

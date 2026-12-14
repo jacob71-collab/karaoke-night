@@ -1,4 +1,4 @@
-"""Spotify break music: plays your playlist in the Spotify app between singers.
+"""Spotify break music: pauses Spotify for each singer and continues it afterwards.
 
 Uses Spotify's official Web API (needs Spotify Premium) to control the Spotify app on this PC,
 or any of your devices, through Spotify Connect. Sign-in uses the PKCE flow, so no client secret
@@ -23,6 +23,7 @@ SCOPES = ("user-modify-playback-state user-read-playback-state user-read-current
           "playlist-read-private playlist-read-collaborative "
           "streaming user-read-email user-read-private")   # the last three are for the in-app player
 IN_APP_NAME = "Karaoke Night"
+THIS_PC = "__this_pc__"            # Settings value: always use this PC's Spotify app
 CALLBACK_PATH = "/spotify/callback"
 
 
@@ -30,26 +31,6 @@ class SpotifyError(Exception):
     def __init__(self, message, status=None, reason=None):
         super().__init__(message)
         self.status, self.reason = status, reason
-
-
-def parse_context(text):
-    """Playlist/album link or URI -> spotify:<type>:<id>."""
-    text = (text or "").strip()
-    m = re.search(r"(playlist|album|artist)[/:]([A-Za-z0-9]{22})", text)
-    return f"spotify:{m.group(1)}:{m.group(2)}" if m else None
-
-
-# Playlists that Spotify makes (Today's Top Hits, Daily Mix, Discover Weekly...) have ids starting with this.
-SPOTIFY_MADE_PREFIX = "37i9dQZ"
-SPOTIFY_MADE_MSG = ("This playlist is made by Spotify, and Spotify doesn't let personal apps play its own playlists "
-                    "(like Today's Top Hits, Daily Mix or Discover Weekly). Use a playlist you made or one made by "
-                    "another person. Tip: open the Spotify playlist, press Ctrl+A to select every song, right-click → "
-                    "Add to playlist → New playlist, and pick that copy in Settings.")
-
-
-def is_spotify_made(uri_or_id, owner_id=None):
-    pid = (uri_or_id or "").split(":")[-1]
-    return owner_id == "spotify" or pid.startswith(SPOTIFY_MADE_PREFIX)
 
 
 def _b64url(data):
@@ -63,7 +44,6 @@ class Spotify:
         self.lock = threading.RLock()
         self.tokens = {}
         self._pkce = {}              # state -> (verifier, redirect_uri)
-        self.started_context = None  # playlist we started this session (so later we just resume)
         self.saved_volume = None     # the volume to fade back up to
         self.sdk_device_id = None    # the in-app player's Spotify device, once the TV window has it ready
         try:
@@ -116,7 +96,6 @@ class Spotify:
     def disconnect(self):
         with self.lock:
             self.tokens = {}
-            self.started_context = None
             try:
                 os.remove(self.path)
             except OSError:
@@ -208,57 +187,31 @@ class Spotify:
         d = self._api("GET", "/me") or {}
         return {"name": d.get("display_name") or d.get("id") or "Spotify user"}
 
-    def playlists(self):
-        """Every playlist in your library: ones you made and ones you saved (followed)."""
-        my_id = (self._api("GET", "/me") or {}).get("id")
-        out, offset = [], 0
-        for _ in range(40):                      # up to 2,000 playlists, 50 per page
-            d = self._api("GET", "/me/playlists", {"limit": 50, "offset": offset}) or {}
-            for p in d.get("items", []):
-                if not p or not p.get("uri"):
-                    continue
-                owner = p.get("owner") or {}
-                out.append({"name": p.get("name") or "Untitled", "uri": p["uri"],
-                            "tracks": (p.get("items") or p.get("tracks") or {}).get("total"),
-                            "mine": bool(my_id) and owner.get("id") == my_id,
-                            "spotify_made": is_spotify_made(p["uri"], owner.get("id")),
-                            "owner": owner.get("display_name") or owner.get("id") or ""})
-            if not d.get("next"):
-                break
-            offset += 50
-        return out
-
-    def context_name(self, uri):
-        kind, _, cid = uri.split(":")
-        try:
-            d = self._api("GET", f"/{kind}s/{cid}", {"fields": "name"} if kind == "playlist" else None) or {}
-            return d.get("name")
-        except SpotifyError:
-            return None
-
     def devices(self):
         return (self._api("GET", "/me/player/devices") or {}).get("devices", [])
 
-    def pick_device(self):
-        """The Spotify app on this PC, unless another device is chosen in Settings.
+    def target_device(self, active=None):
+        """Where break music should play.
 
-        Never falls back to some other device that happens to be active (an Echo, a phone...),
-        so break music doesn't suddenly play in another room."""
-        devs = [d for d in self.devices() if not d.get("is_restricted")]
-        # In-app player (inside the TV window), when it's switched on and ready.
+        - the in-app player, when it's switched on and ready;
+        - otherwise the device chosen under Settings → Play on;
+        - by default, wherever Spotify is already playing (falling back to this PC's Spotify app)."""
         if self.config["spotify_in_app"] and self.sdk_device_id:
-            for d in devs:
+            for d in self.devices():
                 if d.get("id") == self.sdk_device_id:
                     return d
             return {"id": self.sdk_device_id, "name": IN_APP_NAME, "type": "Computer", "is_active": False,
                     "supports_volume": True, "volume_percent": None}
-        wanted = (self.config["spotify_device"] or "").strip().casefold()
-        if wanted:
+        wanted = (self.config["spotify_device"] or "").strip()
+        if not wanted and active and active.get("id"):
+            return active
+        devs = [d for d in self.devices() if not d.get("is_restricted")]
+        if wanted and wanted != THIS_PC:
             for d in devs:
-                if d.get("name", "").casefold() == wanted:
+                if d.get("name", "").casefold() == wanted.casefold():
                     return d
             names = ", ".join(d.get("name", "?") for d in devs) or "none"
-            raise SpotifyError(f"The Spotify device “{self.config['spotify_device']}” chosen in Settings isn't available. "
+            raise SpotifyError(f"The Spotify device “{wanted}” chosen in Settings isn't available. "
                                f"Devices Spotify can see right now: {names}.")
         computers = [d for d in devs if d.get("type") == "Computer"]
         host = socket.gethostname().casefold()
@@ -267,12 +220,10 @@ class Spotify:
                 return d
         if computers:
             return next((d for d in computers if d.get("is_active")), computers[0])
-        others = ", ".join(d.get("name", "?") for d in devs)
-        if self.config["spotify_in_app"]:
-            raise SpotifyError("The in-app Spotify player isn't ready (see Settings → Spotify), and the Spotify app "
-                               "isn't open on this PC either. Open the Spotify app here, or check the in-app player.")
-        raise SpotifyError("Spotify isn't open on this PC. Open the Spotify app here and press ▶ again"
-                           + (f", or choose one of your other devices ({others}) in Settings." if others else "."))
+        if wanted == THIS_PC:
+            raise SpotifyError("Spotify isn't open on this PC. Open the Spotify app here and press ▶ again.")
+        raise SpotifyError("Spotify isn't playing anywhere right now. Start some music in Spotify (on this PC or any "
+                           "device), and Karaoke Night will pause and continue it around each singer.")
 
     def device_list(self):
         host = socket.gethostname().casefold()
@@ -307,12 +258,16 @@ class Spotify:
                 time.sleep(wait)
         return True
 
-    def play_break(self, context_uri, shuffle=True, volume=None, fade=0.0, cancelled=lambda: False):
-        """Start (or resume) the break playlist, fading in over `fade` seconds."""
-        dev = self.pick_device()
-        did = dev["id"]
-        can_fade = fade > 0 and dev.get("supports_volume", True)
-        target = volume or self.saved_volume or dev.get("volume_percent") or 70
+    def resume_break(self, volume=None, fade=0.0, cancelled=lambda: False):
+        """Continue whatever Spotify was playing, fading in over `fade` seconds."""
+        st = self._api("GET", "/me/player")
+        active = st.get("device") if isinstance(st, dict) else None
+        dev = self.target_device(active)
+        did = dev.get("id")
+        moving = not active or active.get("id") != did
+        can_fade = bool(fade > 0 and did and dev.get("supports_volume", True))
+        # Fade back up to where it was (or, if the music moves to another device, to that device's own volume).
+        target = volume or (None if moving else self.saved_volume) or dev.get("volume_percent") or 70
         if can_fade:
             try:
                 self._set_volume(2, did)             # start almost silent
@@ -324,53 +279,28 @@ class Spotify:
             except SpotifyError:
                 pass
         try:
-            self._start(context_uri, dev, shuffle)
-        except SpotifyError:
+            if moving:                               # bring the music (same song, same queue) to this device
+                self._api("PUT", "/me/player", body={"device_ids": [did], "play": True})
+            else:
+                try:
+                    self._api("PUT", "/me/player/play", {"device_id": did})
+                except SpotifyError as e:
+                    if e.status != 403:              # 403 usually means it's already playing
+                        raise
+        except SpotifyError as e:
             if can_fade:                             # don't leave Spotify turned almost all the way down
                 try:
                     self._set_volume(target, did)
                 except SpotifyError:
                     pass
+            if e.status == 404:
+                raise SpotifyError("Spotify has nothing to continue. Play some music in Spotify first, and Karaoke "
+                                   "Night will pause and continue it around each singer.", 404)
             raise
         if can_fade:
             time.sleep(0.35)                         # let playback actually begin before fading up
             self._ramp(2, target, fade, did, cancelled)
         return dev.get("name")
-
-    def _start(self, context_uri, dev, shuffle):
-        did = dev["id"]
-        if self.started_context == context_uri and dev.get("is_active"):
-            try:
-                self._api("PUT", "/me/player/play", {"device_id": did})
-                return
-            except SpotifyError as e:
-                if e.status == 403:          # usually "already playing"
-                    return
-                if e.status != 404:
-                    raise
-                self.started_context = None  # fall through and start the playlist again
-        for attempt in (1, 2):
-            try:
-                if not dev.get("is_active") or attempt == 2:
-                    self._api("PUT", "/me/player", body={"device_ids": [did], "play": False})
-                    time.sleep(0.6)
-                try:
-                    self._api("PUT", "/me/player/shuffle", {"state": "true" if shuffle else "false", "device_id": did})
-                except SpotifyError:
-                    pass
-                self._api("PUT", "/me/player/play", {"device_id": did}, body={"context_uri": context_uri})
-                self.started_context = context_uri
-                return
-            except SpotifyError as e:
-                if e.status != 404:
-                    raise
-                if is_spotify_made(context_uri):
-                    raise SpotifyError(SPOTIFY_MADE_MSG, 404, "SPOTIFY_MADE")
-                if attempt == 2:
-                    raise SpotifyError("Spotify couldn't find that playlist, or couldn't reach the Spotify app. "
-                                       "Check the playlist link in Settings, and make sure Spotify is open on this PC "
-                                       "(play and pause any song once, then press ▶ again).", 404)
-                # 404 can also mean the device went to sleep: wake it up and try once more.
 
     def fade_out_and_pause(self, fade=0.0):
         """Fade the music down, pause it, then put the volume back (while paused, so it's silent)."""
