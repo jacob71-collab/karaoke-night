@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Karaoke Night - Host</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="host">
+<header class="topbar">
+  <div class="brand"><span class="mic">🎤</span>Karaoke Night</div>
+  <div class="pills">
+    <span class="pill" id="pillServer"><span class="dot"></span><span>Connecting…</span></span>
+    <span class="pill" id="pillTv"><span class="dot"></span><span>TV</span></span>
+    <span class="pill" id="pillGuests"><span class="dot"></span><span>0 phones</span></span>
+    <span class="pill" id="pillLib"><span class="dot"></span><span>Library</span></span>
+  </div>
+  <button id="btnUpdate" class="primary" hidden></button>
+  <button id="btnQr">📱 Guest sign-up</button>
+  <button id="btnSettings">⚙ Settings</button>
+</header>
+
+<main class="host-grid">
+  <!-- Rotation -->
+  <section class="panel">
+    <div class="panel-head"><h2>Rotation</h2><span class="small dim" id="singerCount"></span></div>
+    <div class="panel-body">
+      <label class="approve-toggle" title="When on, guests' picks wait here until you accept them">
+        <input type="checkbox" id="approveToggle"> <span>Approve guest requests before they're added</span>
+      </label>
+      <div id="requestsBox"></div>
+      <form id="addSingerForm" class="row" style="margin-bottom:12px">
+        <input type="text" id="newSinger" placeholder="Add a singer…" maxlength="40" autocomplete="off">
+        <button class="primary" type="submit">Add</button>
+      </form>
+      <div id="singers"></div>
+    </div>
+  </section>
+
+  <!-- Now playing -->
+  <section class="panel">
+    <div class="panel-head"><h2>Now playing</h2></div>
+    <div class="panel-body">
+      <div id="nowArea"></div>
+      <div id="breakBar"></div>
+      <div class="section-title">Up next <span class="dim small" id="upCount"></span></div>
+      <ul class="uplist" id="upnext"></ul>
+      <div class="section-title">Already sang</div>
+      <ul class="uplist" id="history"></ul>
+    </div>
+  </section>
+
+  <!-- Songs -->
+  <section class="panel">
+    <div class="tabs">
+      <button class="tab active" data-tab="lib">🎵 Library</button>
+      <button class="tab" data-tab="yt">▶ YouTube</button>
+      <button class="tab" data-tab="create">✨ Create Track <span class="badge" id="jobBadge" hidden></span></button>
+    </div>
+
+    <div class="tabpane active" id="pane-lib">
+      <div class="search-wrap"><input type="search" id="libSearch" placeholder="Search songs or artists…" autocomplete="off"></div>
+      <div class="result-count" id="libCount"></div>
+      <div class="results" id="libResults"></div>
+    </div>
+
+    <div class="tabpane" id="pane-yt">
+      <div class="search-wrap">
+        <form id="ytForm" class="row">
+          <input type="search" id="ytSearch" placeholder="Search YouTube karaoke, or paste a link…" autocomplete="off">
+          <button class="primary" type="submit">Go</button>
+        </form>
+        <div class="help" id="ytHelp" style="margin-top:6px"></div>
+      </div>
+      <div class="results" id="ytResults"></div>
+    </div>
+
+    <div class="tabpane" id="pane-create">
+      <div class="panel-body">
+        <div class="dropzone" id="drop">
+          <div class="big">🎶</div>
+          <div><b>Drop song files here</b> or click to choose</div>
+          <div class="help">MP3, FLAC, M4A, WAV, or a music video. The vocals are removed on this PC.</div>
+          <input type="file" id="fileInput" multiple accept="audio/*,video/*,.mp3,.flac,.m4a,.wav,.ogg,.opus,.aac,.wma,.mp4,.mkv,.webm,.mov" hidden>
+        </div>
+        <form id="createForm" hidden style="margin-top:12px; display:flex; flex-direction:column; gap:10px">
+          <div class="small" id="pickedFiles"></div>
+          <div class="row" id="metaRow">
+            <div class="field grow"><label>Artist</label><input type="text" id="cArtist" autocomplete="off"></div>
+            <div class="field grow"><label>Song title</label><input type="text" id="cTitle" autocomplete="off"></div>
+          </div>
+          <div class="field"><label>Vocal removal</label>
+            <select id="cMode">
+              <option value="karaoke">Karaoke: remove the lead singer, keep backing vocals</option>
+              <option value="instrumental">Instrumental: remove all vocals</option>
+              <option value="best">Best quality: slowest, best with a graphics card</option>
+            </select>
+          </div>
+          <div class="row"><button type="button" class="ghost" id="cCancel">Cancel</button><span class="grow"></span>
+            <button class="primary" type="submit" id="cGo">Create karaoke track</button></div>
+          <div class="help" id="uploadState"></div>
+        </form>
+        <div class="notice bad" id="ffmpegWarn" hidden style="margin-top:12px">FFmpeg wasn't found, so tracks can't be created. Restart the app with <b>start.bat</b>; it installs FFmpeg automatically.</div>
+        <div class="section-title">Tracks being made <span class="grow"></span><button class="ghost small" id="dismissJobs">Clear finished</button></div>
+        <div class="jobs" id="jobs"></div>
+        <p class="help" id="autoImportHelp"></p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Add-to-singer picker -->
+<dialog id="pickDlg">
+  <div class="dlg-head"><h2>Who's singing it?</h2><button class="ghost icon" data-close>✕</button></div>
+  <div class="dlg-body">
+    <div class="muted ellipsis" id="pickSong"></div>
+    <div class="pick-list" id="pickList"></div>
+    <form id="pickNewForm" class="row"><input type="text" id="pickNew" placeholder="New singer's name" maxlength="40" autocomplete="off"><button class="primary">Add</button></form>
+  </div>
+</dialog>
+
+<!-- Guest QR -->
+<dialog id="qrDlg">
+  <div class="dlg-head"><h2>Guests sign up from their phones</h2><button class="ghost icon" data-close>✕</button></div>
+  <div class="dlg-body">
+    <img class="qr-big" id="qrImg" alt="QR code for the guest page">
+    <div class="url-big" id="qrUrl"></div>
+    <p class="help">Phones must be on the same Wi-Fi as this PC. The TV shows this code between songs too.
+      If phones can't connect, allow Python through Windows Firewall on private networks.</p>
+  </div>
+</dialog>
+
+<!-- Fetch lyrics -->
+<dialog id="lyrDlg">
+  <form method="dialog" id="lyrForm">
+    <div class="dlg-head"><h2>Find lyrics</h2><button class="ghost icon" type="button" data-close>✕</button></div>
+    <div class="dlg-body">
+      <p class="help">Looks up synced lyrics on LRCLIB, a free lyrics database. Check the artist and title spelling.</p>
+      <div class="field"><label>Artist</label><input type="text" id="lyrArtist"></div>
+      <div class="field"><label>Title</label><input type="text" id="lyrTitle"></div>
+    </div>
+    <div class="dlg-foot"><button type="button" data-close>Cancel</button><button class="primary" id="lyrGo">Find lyrics</button></div>
+  </form>
+</dialog>
+
+<!-- Update -->
+<dialog id="updDlg">
+  <div class="dlg-head"><h2 id="updTitle">Update available</h2><button class="ghost icon" data-close>✕</button></div>
+  <div class="dlg-body">
+    <div class="muted" id="updVersions"></div>
+    <pre class="upd-notes" id="updNotes"></pre>
+    <p class="help">Your songs, settings, created tracks and tonight's rotation are kept. Karaoke Night restarts after updating
+      (if someone is singing, their song goes back to the top of their list).</p>
+  </div>
+  <div class="dlg-foot"><button data-close>Later</button><button class="primary" id="updGo">Update now</button></div>
+</dialog>
+
+<!-- Settings -->
+<dialog id="setDlg">
+  <div class="dlg-head"><h2>Settings</h2><button class="ghost icon" data-close>✕</button></div>
+  <div class="dlg-body">
+    <div class="field"><label>YouTube API key (optional, for searching YouTube)</label>
+      <input type="password" id="sYtKey" placeholder="Paste your key" autocomplete="off">
+      <div class="help">Free from Google: open <b>console.cloud.google.com</b>, create a project, enable <b>YouTube Data API v3</b>,
+        then <b>Credentials → Create credentials → API key</b>. Without a key you can still paste YouTube links.</div>
+    </div>
+    <div class="row">
+      <label class="check grow"><input type="checkbox" id="sGuestYt"> Let guests request YouTube videos</label>
+      <div class="field" style="width:150px"><label>Country (2 letters)</label><input type="text" id="sRegion" maxlength="2" placeholder="US"></div>
+    </div>
+    <div class="row">
+      <div class="field grow"><label>Songs a guest can have waiting</label><input type="number" id="sMax" min="0" max="20"></div>
+      <div class="field grow"><label>Auto-start next singer after (seconds, 0 = off)</label><input type="number" id="sAuto" min="0" max="120"></div>
+    </div>
+    <div class="field"><label>Vocal removal for the auto-import folder</label>
+      <select id="sAutoMode"><option value="karaoke">Karaoke (keep backing vocals)</option><option value="instrumental">Instrumental (remove all vocals)</option><option value="best">Best quality (slow)</option></select>
+    </div>
+    <div class="field"><label>More karaoke folders to include (one folder path per line)</label>
+      <textarea id="sFolders" rows="3" placeholder="D:\Karaoke"></textarea>
+      <div class="help">Built-in library folder: <code class="path" id="pLib"></code></div>
+    </div>
+    <div class="sp-box">
+      <div class="row"><b class="grow">🎵 Spotify break music</b><span class="small" id="spStatus"></span></div>
+      <div class="help">Plays your playlist in the Spotify app between singers and pauses it when a song starts. Needs Spotify Premium.</div>
+      <details id="spSetup">
+        <summary class="small">One-time setup (about 5 minutes)</summary>
+        <ol class="help sp-steps">
+          <li>Open <b>developer.spotify.com/dashboard</b> and log in with your Spotify account.</li>
+          <li>Click <b>Create app</b>. Name: <i>Karaoke Night</i>. Description: anything.</li>
+          <li>Under <b>Redirect URIs</b>, add exactly: <code class="path" id="spRedirect"></code></li>
+          <li>Tick <b>Web API</b>, accept the terms and click <b>Save</b>.</li>
+          <li>Copy the <b>Client ID</b> into the box below, click <b>Save</b>, then <b>Connect Spotify</b>.</li>
+        </ol>
+      </details>
+      <div class="field"><label>Client ID</label><input type="text" id="sSpClient" autocomplete="off" placeholder="32 letters and numbers from your Spotify app"></div>
+      <div class="row"><button id="spConnect" class="primary">Connect Spotify</button><button id="spDisconnect" hidden>Disconnect</button><span class="grow"></span></div>
+      <div class="field"><label>Playlist link</label>
+        <div class="row"><input type="text" id="sSpPlaylist" placeholder="https://open.spotify.com/playlist/…" autocomplete="off"><button id="spPick" title="Choose from your playlists">My playlists</button></div>
+        <select id="spPlaylists" hidden></select>
+        <div class="help" id="spPlaylistName"></div>
+      </div>
+      <label class="check"><input type="checkbox" id="sSpEnabled"> Play between singers</label>
+      <label class="check"><input type="checkbox" id="sSpShuffle"> Shuffle</label>
+      <div class="field"><label>Fade the music out before each singer and back in afterwards (seconds, 0 = no fade)</label><input type="number" id="sSpFade" min="0" max="10" style="width:120px"></div>
+      <div class="row">
+        <div class="field grow"><label>Spotify volume during breaks (%, 0 = don't change)</label><input type="number" id="sSpVolume" min="0" max="100"></div>
+        <div class="field grow"><label>Device name (optional)</label><input type="text" id="sSpDevice" placeholder="Blank = this PC"></div>
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="sRemote"> Allow the TV display to open on another device (e.g. a smart-TV browser at <span id="pRemote"></span>display)</label>
+    <label class="check"><input type="checkbox" id="sDml"> Use the graphics card for vocal removal (DirectML; see README)</label>
+    <div class="row">
+      <span class="small muted grow">Karaoke Night <b id="sVersion"></b></span>
+      <label class="check" style="margin:0"><input type="checkbox" id="sAutoUpd"> Check for updates automatically</label>
+      <button id="sCheckUpd">Check now</button>
+    </div>
+    <div class="row wrap" style="margin-top:6px">
+      <button id="sRescan">↻ Rescan library</button>
+      <span class="grow"></span>
+      <button class="danger" id="sClear">Start a new night (clear all singers)</button>
+    </div>
+  </div>
+  <div class="dlg-foot"><button data-close>Cancel</button><button class="primary" id="sSave">Save</button></div>
+</dialog>
+
+<script type="module" src="/static/host.js"></script>
+</body>
+</html>

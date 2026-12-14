@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0b1a">
+<title>Karaoke Night - Pick a song</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="guest">
+<div class="g-wrap">
+  <div class="g-head">
+    <div class="brand grow"><span class="mic">🎤</span>Karaoke Night</div>
+    <button class="ghost small" id="changeName" hidden></button>
+  </div>
+
+  <div class="g-now" id="gNow" hidden></div>
+
+  <!-- name -->
+  <div class="g-card" id="nameCard" hidden>
+    <h2 style="margin:0 0 6px">What's your name?</h2>
+    <p class="muted" style="margin:0 0 12px">It's shown on the TV when it's your turn.</p>
+    <form id="nameForm" class="row"><input type="text" id="nameInput" maxlength="40" autocomplete="nickname" placeholder="Your name or stage name"><button class="primary">Go</button></form>
+  </div>
+
+  <div id="main" hidden>
+    <div class="g-tabs">
+      <button class="active" data-tab="songs">🎵 Songs</button>
+      <button data-tab="yt" id="ytTab" hidden>▶ YouTube</button>
+      <button data-tab="mine">⭐ My list <span id="mineCount"></span></button>
+    </div>
+
+    <div class="g-pane active" id="pane-songs">
+      <div class="search-wrap"><input type="search" id="q" placeholder="Search songs or artists" autocomplete="off" enterkeyhint="search"></div>
+      <div class="results" id="results"></div>
+    </div>
+
+    <div class="g-pane" id="pane-yt">
+      <div class="search-wrap">
+        <form id="ytForm" class="row"><input type="search" id="ytq" placeholder="Search YouTube karaoke" autocomplete="off" enterkeyhint="search"><button class="primary">Go</button></form>
+        <div class="help" id="ytHelp" style="margin-top:6px"></div>
+      </div>
+      <div class="results" id="ytResults"></div>
+    </div>
+
+    <div class="g-pane" id="pane-mine">
+      <div class="g-card">
+        <ul class="uplist g-mine" id="mine"></ul>
+      </div>
+      <div class="g-card">
+        <div class="section-title" style="margin-top:0">Coming up</div>
+        <ul class="uplist" id="upcoming"></ul>
+      </div>
+    </div>
+  </div>
+  <div class="g-foot">Have fun, and be kind to every singer 💖</div>
+</div>
+<script type="module" src="/static/request.js"></script>
+</body>
+</html>

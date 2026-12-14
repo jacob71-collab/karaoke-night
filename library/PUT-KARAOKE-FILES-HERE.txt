@@ -1,0 +1,2 @@
+Put your karaoke files here (MP4 videos, MP3+CDG pairs, or MP3+LRC tracks).
+Subfolders are fine. Tracks made with Create Track are saved in the Created folder.

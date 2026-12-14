@@ -1,0 +1,12 @@
+# Your own stuff never goes to GitHub
+.venv/
+data/
+__pycache__/
+*.pyc
+library/*
+!library/PUT-KARAOKE-FILES-HERE.txt
+!library/Created/
+library/Created/*
+!library/Created/.keep
+auto-import/*
+!auto-import/DROP-SONGS-HERE.txt

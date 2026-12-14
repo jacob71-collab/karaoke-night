@@ -1,0 +1,35 @@
+# App
+fastapi>=0.110
+uvicorn>=0.29
+websockets>=12
+python-multipart>=0.0.9
+segno>=1.6
+mutagen>=1.47
+imageio-ffmpeg>=0.5
+pywebview>=5.0
+# Vocal removal: everything audio-separator needs, except diffq (only used by
+# Demucs models, which this app doesn't use, and it has no package for new Pythons).
+# start.bat then installs requirements-nodeps.txt (audio-separator itself) with --no-deps.
+torch>=2.3,<3
+onnxruntime>=1.17
+onnx-weekly
+onnx2torch-py313>=1.6
+numpy>=2
+scipy>=1.13,<2
+librosa>=0.10
+audioread>=3.0
+soundfile>=0.12
+resampy>=0.4
+samplerate==0.1.0
+pydub>=0.25
+audioop-lts>=0.2.1; python_version >= "3.13"
+julius>=0.2
+einops>=0.7
+rotary-embedding-torch>=0.6.1,<0.7.0
+beartype>=0.18.5,<0.19.0
+ml_collections
+pyyaml
+requests>=2
+six>=1.16
+tqdm
+packaging

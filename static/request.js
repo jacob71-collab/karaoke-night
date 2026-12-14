@@ -1,0 +1,133 @@
+import { $, $$, esc, store, connect, toast, getJSON, postJSON, debounce, looksLikeYouTubeLink, KIND_LABEL } from './common.js';
+
+let token = store.get('kn_token');
+if (!token) { token = Math.random().toString(36).slice(2) + Date.now().toString(36); store.set('kn_token', token); }
+let name = store.get('kn_name', '');
+let S = null;
+
+const conn = connect('guest', msg => {
+  if (msg.type === 'state') { S = msg; render(); }
+  if (msg.type === '_close') $('#gNow').hidden = true;
+}, () => ({ token }));
+
+function showName(edit) {
+  $('#nameCard').hidden = !edit;
+  $('#main').hidden = edit;
+  $('#changeName').hidden = edit || !name;
+  $('#changeName').textContent = `${name} ✎`;
+  if (edit) { $('#nameInput').value = name; setTimeout(() => $('#nameInput').focus(), 50); }
+}
+$('#nameForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const v = $('#nameInput').value.trim();
+  if (!v) return;
+  name = v; store.set('kn_name', name);
+  showName(false);
+  search();
+});
+$('#changeName').addEventListener('click', () => showName(true));
+showName(!name);
+
+$$('.g-tabs button').forEach(b => b.addEventListener('click', () => {
+  $$('.g-tabs button').forEach(x => x.classList.toggle('active', x === b));
+  $$('.g-pane').forEach(p => p.classList.toggle('active', p.id === `pane-${b.dataset.tab}`));
+}));
+
+function render() {
+  const n = S.now;
+  $('#gNow').hidden = !n;
+  if (n) $('#gNow').innerHTML = `<div class="lbl">Singing now</div><div><b>${esc(n.singer)}</b> · ${esc(n.title)} <span class="muted">· ${esc(n.artist)}</span></div>`;
+  $('#ytTab').hidden = !S.youtube;
+  $('#ytHelp').textContent = S.youtube_search ? '' : 'Paste a link to a YouTube karaoke video.';
+  $('#ytq').placeholder = S.youtube_search ? 'Search YouTube karaoke, or paste a link' : 'Paste a YouTube link';
+  const mine = S.mine || [], pending = S.pending || [], declined = S.declined || [];
+  const forWho = who => who.toLowerCase() !== name.toLowerCase() ? ` · for ${esc(who)}` : '';
+  $('#mineCount').textContent = (mine.length + pending.length) ? `(${mine.length + pending.length})` : '';
+  const rows = [
+    ...mine.map(m => `<li data-sid="${m.singer_id}" data-uid="${m.uid}">
+      <span class="pos">#${m.position}</span>
+      <span class="grow"><b>${esc(m.title)}</b><br><span class="muted small">${esc(m.artist)}${forWho(m.singer)}</span></span>
+      <button class="ghost icon" data-act="remove" title="Remove">✕</button></li>`),
+    ...pending.map(p => `<li data-rid="${p.id}">
+      <span class="pos">⏳</span>
+      <span class="grow"><b>${esc(p.title)}</b><br><span class="muted small">Waiting for the host to accept${forWho(p.singer)}</span></span>
+      <button class="ghost icon" data-act="cancel" title="Cancel request">✕</button></li>`),
+    ...declined.map(d => `<li class="dim"><span class="pos" style="color:var(--dim)">✕</span>
+      <span class="grow"><s>${esc(d.title)}</s><br><span class="small">The host didn't add this one. Try another song!</span></span></li>`),
+  ];
+  $('#mine').innerHTML = rows.length ? rows.join('') : '<li class="dim">You haven\'t picked a song yet.</li>';
+  const up = S.upcoming || [];
+  $('#upcoming').innerHTML = up.length ? up.map((u, i) => `<li><span class="n">${i + 1}</span><span class="who ellipsis">${esc(u.singer)}</span><span class="grow ellipsis dim">${esc(u.title)}</span></li>`).join('')
+    : '<li class="dim">Nobody is waiting. Grab the mic!</li>';
+}
+
+$('#mine').addEventListener('click', async e => {
+  const li = e.target.closest('li'); if (!li || !e.target.closest('[data-act]')) return;
+  const body = li.dataset.rid ? { token, request_id: li.dataset.rid } : { token, singer_id: li.dataset.sid, uid: li.dataset.uid };
+  try { await postJSON('/api/request/remove', body); toast(li.dataset.rid ? 'Request cancelled.' : 'Removed.'); }
+  catch (err) { toast(err.message, 'error'); }
+});
+
+// ---------------- library search
+let results = [];
+async function search() {
+  const q = $('#q').value;
+  try {
+    const d = await getJSON(`/api/search?q=${encodeURIComponent(q)}&limit=80`);
+    results = d.results;
+    $('#results').innerHTML = results.length ? results.map((s, i) => `<div class="result" data-i="${i}">
+        <div class="grow"><div class="r-title">${esc(s.title)}</div>
+          <div class="r-sub"><span class="ellipsis">${esc(s.artist || '')}</span>${s.kind === 'audio' && !s.lyrics_kind ? '<span class="badge warn">no lyrics</span>' : ''}</div></div>
+        <button class="primary g-add">+ Add</button></div>`).join('')
+      : `<div class="empty-state">${q ? 'No songs match that.' + (S?.youtube ? '<br>Try the ▶ YouTube tab.' : '') : 'No songs in the library yet.'}</div>`;
+  } catch (e) { toast(e.message, 'error'); }
+}
+$('#q').addEventListener('input', debounce(search, 220));
+$('#results').addEventListener('click', e => {
+  const r = e.target.closest('.result'); if (!r || !e.target.closest('.g-add')) return;
+  const s = results[+r.dataset.i];
+  request({ source: 'library', song_id: s.id }, s.title, e.target.closest('.g-add'));
+});
+
+// ---------------- youtube
+let ytResults = [];
+$('#ytForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const q = $('#ytq').value.trim(); if (!q) return;
+  $('#ytResults').innerHTML = '<div class="empty-state">Searching…</div>';
+  try {
+    if (looksLikeYouTubeLink(q)) ytResults = [await getJSON(`/api/youtube/info?url=${encodeURIComponent(q)}`)];
+    else if (S?.youtube_search) ytResults = (await getJSON(`/api/youtube/search?q=${encodeURIComponent(q)}`)).results;
+    else { $('#ytResults').innerHTML = '<div class="empty-state">Paste a YouTube link (Share → Copy link in the YouTube app).</div>'; return; }
+    $('#ytResults').innerHTML = ytResults.length ? ytResults.map((v, i) => `<div class="result" data-i="${i}">
+        ${v.thumb ? `<img class="thumb" src="${esc(v.thumb)}" alt="" loading="lazy" style="width:88px;height:50px">` : ''}
+        <div class="grow"><div class="r-title" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px">${esc(v.title)}</div>
+          <div class="r-sub ellipsis">${esc(v.channel)}</div></div>
+        <button class="primary g-add">+ Add</button></div>`).join('') : '<div class="empty-state">No videos found.</div>';
+  } catch (err) { $('#ytResults').innerHTML = `<div class="empty-state">${esc(err.message)}</div>`; }
+});
+$('#ytResults').addEventListener('click', e => {
+  const r = e.target.closest('.result'); if (!r || !e.target.closest('.g-add')) return;
+  const v = ytResults[+r.dataset.i];
+  request({ source: 'youtube', yt_id: v.yt_id, title: v.title, channel: v.channel }, v.title, e.target.closest('.g-add'));
+});
+
+async function request(song, title, btn) {
+  if (!name) { showName(true); return; }
+  if (btn) btn.disabled = true;
+  try {
+    const r = await postJSON('/api/request', { name, token, song });
+    if (r.pending) {
+      toast(`Sent “${title}” to the host. It's added once they accept it.`);
+      if (btn) btn.textContent = '⏳ Sent';
+    } else {
+      toast(`Added “${title}”! Check ⭐ My list for your place in line.`);
+      if (btn) btn.textContent = '✓ Added';
+    }
+  } catch (err) {
+    toast(err.message, 'error');
+    if (btn) btn.disabled = false;
+  }
+}
+
+if (name) search();

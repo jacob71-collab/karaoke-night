@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Karaoke Night - TV</title>
+<style>
+  :root { --sung: #ffd84d; --unsung: #ffffff; --accent: #ff4fa3; --accent2: #7c5cff;
+    --font: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden; font-family: var(--font); }
+  body.idle-cursor { cursor: none; }
+  .layer { position: fixed; inset: 0; }
+  video, #ytWrap iframe, #ytWrap > div { width: 100%; height: 100%; border: 0; background: #000; }
+  video { object-fit: contain; }
+  /* Clear layer over the YouTube player: clicks and mouse movement come to this app instead of
+     pausing the video or waking YouTube's hover controls. Nothing visual is covered. */
+  #ytWrap > #ytShield { position: absolute; inset: 0; z-index: 2; background: transparent; }
+  #ytWrap > iframe { position: absolute; inset: 0; }
+  #cdgWrap { display: grid; place-items: center; background: #000; }
+  #cdg { width: min(100vw, calc(100vh * 300 / 216)); height: auto; aspect-ratio: 300 / 216; }
+
+  /* audio + lyrics */
+  #audioStage { background: #0b0716; overflow: hidden; }
+  .aurora { position: absolute; inset: -20%; filter: blur(70px); opacity: .85;
+    background:
+      radial-gradient(35% 40% at 20% 30%, rgba(255,79,163,.55), transparent 70%),
+      radial-gradient(35% 45% at 80% 25%, rgba(124,92,255,.55), transparent 70%),
+      radial-gradient(40% 40% at 50% 90%, rgba(40,180,255,.35), transparent 70%);
+    animation: drift 24s ease-in-out infinite alternate; }
+  @keyframes drift { 0% { transform: translate(0,0) rotate(0deg) scale(1); } 50% { transform: translate(4%, -3%) rotate(8deg) scale(1.08); } 100% { transform: translate(-4%, 3%) rotate(-6deg) scale(1.02); } }
+  .song-head { position: absolute; top: 3.5vh; left: 4vw; right: 4vw; display: flex; justify-content: space-between; align-items: flex-start; gap: 3vw; z-index: 2; }
+  .song-head .t { font-size: 2.1vw; font-weight: 700; }
+  .song-head .a { font-size: 1.5vw; opacity: .7; }
+  .song-head .who { font-size: 1.7vw; padding: .5vw 1.2vw; border-radius: 999px; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.2); white-space: nowrap; }
+  #lyrics { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 1; }
+  .lv-lines { width: 92vw; text-align: center; display: flex; flex-direction: column; gap: 2.2vh; }
+  .lv-line { font-weight: 800; line-height: 1.15; min-height: 1.15em; text-wrap: balance; letter-spacing: .005em;
+    filter: drop-shadow(0 .35vw .6vw rgba(0,0,0,.65)); transition: opacity .3s; }
+  .lv-line.prev { font-size: 3vw; opacity: .28; }
+  .lv-line.cur { font-size: 5.6vw; color: transparent; -webkit-background-clip: text; background-clip: text;
+    background-image: linear-gradient(90deg, var(--sung) 0, var(--sung) var(--p, 0%), var(--unsung) var(--p, 0%), var(--unsung) 100%); }
+  .lv-line.cur.pop { animation: pop .35s ease-out; }
+  @keyframes pop { from { transform: translateY(1.2vh); opacity: .4; } to { transform: none; opacity: 1; } }
+  .lv-line.next { font-size: 4vw; opacity: .8; }
+  .lv-line.next2 { font-size: 3.4vw; opacity: .45; }
+  .lv-dots { position: absolute; top: 24vh; left: 0; right: 0; display: flex; justify-content: center; gap: 2vw; opacity: 0; transition: opacity .3s; }
+  .lv-dots.show { opacity: 1; }
+  .lv-dots span { width: 2.2vw; height: 2.2vw; border-radius: 50%; background: rgba(255,255,255,.2); transition: background .2s, transform .2s; }
+  .lv-dots span.on { background: var(--sung); transform: scale(1.15); box-shadow: 0 0 1.5vw var(--sung); }
+  #lyrics.plain { align-items: stretch; padding: 14vh 0 8vh; }
+  .lv-plain { width: 80vw; margin: 0 auto; overflow: hidden; font-size: 3.2vw; font-weight: 700; text-align: center; line-height: 1.35;
+    mask-image: linear-gradient(transparent, #000 15%, #000 85%, transparent); }
+  .lv-plain p { margin: 0; }
+  #noLyrics { position: absolute; inset: 0; display: grid; place-items: center; font-size: 3vw; opacity: .7; text-align: center; z-index: 1; }
+
+  /* title card at the start of a song */
+  #titleCard { position: fixed; left: 0; right: 0; bottom: 9vh; text-align: center; z-index: 20; pointer-events: none;
+    opacity: 0; transform: translateY(2vh); transition: opacity .6s, transform .6s; }
+  #titleCard.show { opacity: 1; transform: none; }
+  #titleCard .box { display: inline-block; padding: 2vh 4vw; border-radius: 2vw; background: rgba(10,6,20,.78); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.18); }
+  #titleCard .s { font-size: 1.6vw; letter-spacing: .25em; text-transform: uppercase; opacity: .75; }
+  #titleCard .n { font-size: 4.6vw; font-weight: 900; background: linear-gradient(90deg, var(--accent), #ffd84d); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  #titleCard .g { font-size: 2vw; }
+
+  /* between songs */
+  #inter { background: #0b0716; display: grid; grid-template-columns: 1.35fr 1fr; align-items: center; padding: 6vh 6vw; gap: 5vw; }
+  #inter .aurora { opacity: .6; }
+  #inter > *:not(.aurora):not(.i-brand) { position: relative; }
+  .i-brand { position: absolute !important; top: 5vh; left: 6vw; font-size: 1.8vw; font-weight: 800; letter-spacing: .04em; opacity: .85; }
+  .i-label { font-size: 2vw; letter-spacing: .3em; text-transform: uppercase; opacity: .7; }
+  .i-singer { font-size: 8vw; font-weight: 900; line-height: 1.02; margin: 1vh 0 2vh; word-break: break-word;
+    background: linear-gradient(90deg, #fff, #ffd1ea); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .i-song { font-size: 2.8vw; font-weight: 700; }
+  .i-song .a { opacity: .65; font-weight: 500; }
+  .i-count { margin-top: 3vh; font-size: 2vw; opacity: .85; }
+  .i-list { margin-top: 5vh; font-size: 1.6vw; opacity: .8; }
+  .i-list div { padding: .5vh 0; }
+  .i-list b { display: inline-block; min-width: 14vw; }
+  .i-side { text-align: center; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.15); border-radius: 2vw; padding: 3vw; }
+  .i-side img { width: min(24vw, 46vh); aspect-ratio: 1; background: #fff; border-radius: 1.4vw; padding: .8vw; }
+  .i-side .cta { font-size: 2.4vw; font-weight: 800; margin-top: 2vh; }
+  .i-side .url { font-size: 1.5vw; opacity: .75; margin-top: .6vh; }
+
+  #corner { position: fixed; right: 2vw; bottom: 2.5vh; z-index: 15; font-size: 1.35vw; padding: .6vw 1.2vw; border-radius: 999px;
+    background: rgba(10,6,20,.6); border: 1px solid rgba(255,255,255,.15); backdrop-filter: blur(6px); transition: opacity .5s; }
+  #corner b { color: #ffd1ea; }
+  #clickOverlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(0,0,0,.72); cursor: pointer; }
+  #clickOverlay div { font-size: 3vw; font-weight: 800; padding: 3vw 5vw; border-radius: 2vw; background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+  #msg { position: fixed; left: 50%; top: 4vh; transform: translateX(-50%); z-index: 40; padding: 1vw 2vw; border-radius: 1vw; background: rgba(120,20,40,.85); font-size: 1.5vw; }
+  #hint { position: fixed; left: 50%; bottom: 2vh; transform: translateX(-50%); z-index: 30; font-size: 13px; opacity: .45; transition: opacity 1s; }
+</style>
+</head>
+<body>
+  <div class="layer" id="videoLayer" hidden><video id="video" playsinline preload="auto"></video></div>
+  <div class="layer" id="cdgWrap" hidden><canvas id="cdg"></canvas></div>
+  <div class="layer" id="ytWrap" hidden><div id="ytPlayer"></div><div id="ytShield"></div></div>
+  <div class="layer" id="audioStage" hidden>
+    <div class="aurora"></div>
+    <div class="song-head"><div><div class="t" id="hTitle"></div><div class="a" id="hArtist"></div></div><div class="who" id="hWho"></div></div>
+    <div id="lyrics"></div>
+    <div id="noLyrics" hidden>No lyrics for this track yet.<br><span style="font-size:1.6vw">The host can add them with “Find lyrics”.</span></div>
+  </div>
+  <div class="layer" id="inter">
+    <div class="aurora"></div>
+    <div class="i-brand">🎤 Karaoke Night</div>
+    <div id="iMain"></div>
+    <div class="i-side"><img id="qr" alt=""><div class="cta">Scan to pick a song</div><div class="url" id="qrUrl"></div></div>
+  </div>
+  <div id="titleCard"><div class="box"><div class="s">Now singing</div><div class="n" id="tcName"></div><div class="g" id="tcSong"></div></div></div>
+  <div id="corner" hidden></div>
+  <div id="clickOverlay" hidden><div>Click to start the sound 🔊</div></div>
+  <div id="msg" hidden></div>
+  <div id="hint">Double-click for full screen</div>
+  <audio id="audio" preload="auto"></audio>
+  <audio id="vocals" preload="auto"></audio>
+  <script type="module" src="/static/display.js"></script>
+</body>
+</html>

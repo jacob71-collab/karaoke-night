@@ -1,0 +1,2 @@
+Drop song files here (MP3, FLAC, M4A, WAV or music videos) while Karaoke Night is running.
+Each one is turned into a karaoke track automatically and then removed from this folder.

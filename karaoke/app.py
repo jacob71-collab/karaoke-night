@@ -1,0 +1,902 @@
+"""The web server that ties everything together.
+
+Pages:
+  /host     host controls (only from this PC)
+  /display  the TV screen (only from this PC unless remote_display is on)
+  /         guest page for phones (anyone on the same Wi-Fi)
+"""
+import asyncio
+import concurrent.futures
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import time
+import urllib.parse
+import uuid
+
+from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from . import online
+from .config import Config, DEFAULTS
+from .creator import INPUT_EXT, MODES, AutoImporter, Creator
+from .library import Library, song_id_for
+from .spotify import Spotify, SpotifyError, parse_context
+from .state import State
+from .updater import RESTART_EXIT_CODE, Updater
+
+LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # no packets are sent; this just picks the Wi-Fi/LAN address
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+class Problem(Exception):
+    pass
+
+
+class KaraokeApp:
+    def __init__(self, base_dir, port=None):
+        self.base = base_dir
+        self.data_dir = os.path.join(base_dir, "data")
+        self.static_dir = os.path.join(base_dir, "static")
+        self.library_dir = os.path.join(base_dir, "library")
+        for d in (self.data_dir, self.library_dir, os.path.join(self.library_dir, "Created")):
+            os.makedirs(d, exist_ok=True)
+        self.config = Config(os.path.join(self.data_dir, "config.json"))
+        self.port = port or self.config["port"]
+        self.prefs_path = os.path.join(self.data_dir, "prefs.json")
+        self.prefs = self._load_json(self.prefs_path, {})
+        # YouTube videos that refused to play here; hidden from searches from then on.
+        self.yt_blocked_path = os.path.join(self.data_dir, "youtube_blocked.json")
+        self.yt_blocked = set(self._load_json(self.yt_blocked_path, []))
+        self.library = Library(lambda: [self.library_dir] + [f for f in self.config["library_folders"] if f])
+        self.state = State(os.path.join(self.data_dir, "state.json"))
+        self.loop = None
+        self.clients = {}            # websocket -> {"role": host|display|guest, "token": str}
+        self.player = {}             # last status reported by the TV display
+        self.auto_task = None
+        self.auto_at = None
+        self.declined = []           # recently declined requests, shown on the guest's phone
+        self._pending = False
+        self.spotify = Spotify(self.data_dir, self.config)
+        self.sp_exec = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="spotify")  # keeps commands in order
+        self.break_info = {"state": "off", "track": "", "artist": "", "device": "", "error": ""}
+        self._sp_poll_at = 0
+        self._sp_last_error = ""
+        self._fade_gen = 0           # bumps whenever a newer command should stop a fade-in
+        self._starting = False       # a singer is being started (after the music fades out)
+        self.updater = Updater(base_dir, self.config)
+        self.version = self.updater.current_version()
+        self._update_announced = None
+        self.creator = Creator(base_dir, self.data_dir, self.config, self.notify, self._on_created)
+        self.importer = AutoImporter(os.path.join(base_dir, "auto-import"), self.creator.incoming,
+                                     self.creator, self.config)
+        self.api = self._build()
+
+    # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _load_json(path, default):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return default
+
+    def _save_prefs(self):
+        with open(self.prefs_path, "w", encoding="utf-8") as f:
+            json.dump(self.prefs, f)
+
+    def block_youtube(self, yt_id):
+        self.yt_blocked.add(yt_id)
+        with open(self.yt_blocked_path, "w", encoding="utf-8") as f:
+            json.dump(sorted(self.yt_blocked), f)
+
+    def guest_url(self):
+        return f"http://{lan_ip()}:{self.port}/"
+
+    def _on_created(self, path):
+        self.library.scan()
+        self.notify()
+        return song_id_for(path)
+
+    def is_local(self, client):
+        return bool(client) and client.host in LOCAL_HOSTS
+
+    def media_for(self, item):
+        if item.get("source") == "youtube":
+            return {"kind": "youtube", "yt_id": item["yt_id"]}
+        song = self.library.get(item.get("song_id"))
+        if not song:
+            return {"kind": "missing"}
+        sid = song["id"]
+        m = {"kind": song["kind"], "url": f"/media/{sid}/media"}
+        if song.get("cdg"):
+            m["cdg"] = f"/media/{sid}/cdg"
+        if song.get("lyrics"):
+            m["lyrics"] = f"/media/{sid}/lyrics"
+            m["lyrics_kind"] = "synced" if song["lyrics"].lower().endswith(".lrc") else "plain"
+        if song.get("vocals"):
+            m["vocals"] = f"/media/{sid}/vocals"
+        return m
+
+    def make_item(self, song):
+        if song.get("source") == "youtube":
+            yt = online.parse_youtube_id(song.get("yt_id", ""))
+            if not yt:
+                raise Problem("That doesn't look like a YouTube video.")
+            if yt in self.yt_blocked:
+                raise Problem("That YouTube video can't be played outside YouTube. Try another version.")
+            return {"source": "youtube", "yt_id": yt, "kind": "youtube",
+                    "title": (song.get("title") or "YouTube video")[:150],
+                    "artist": (song.get("channel") or song.get("artist") or "YouTube")[:80]}
+        s = self.library.get(song.get("song_id"))
+        if not s:
+            raise Problem("That song isn't in the library any more.")
+        return {"source": "library", "song_id": s["id"], "kind": s["kind"],
+                "title": s["title"], "artist": s["artist"]}
+
+    # ------------------------------------------------------------------ state for clients
+    def now_payload(self, with_media):
+        n = self.state.now
+        if not n:
+            return None
+        item = n["item"]
+        p = {"perf_id": n["perf_id"], "singer": n["singer"], "singer_id": n["singer_id"],
+             "title": item.get("title"), "artist": item.get("artist"), "source": item.get("source"),
+             "kind": item.get("kind"), "key": n["key"], "vocal": n["vocal"], "offset_ms": n["offset_ms"]}
+        if with_media:
+            p["media"] = self.media_for(item)
+            if self.player.get("perf_id") == n["perf_id"]:
+                p["position_hint"] = self.player.get("position", 0)
+        return p
+
+    def payload(self, info):
+        role = info.get("role")
+        st = self.state
+        up = st.upcoming(30)
+        base = {"type": "state", "role": role, "version": self.version, "status": st.status, "guest_url": self.guest_url(),
+                "auto_at": self.auto_at, "server_time": time.time()}
+        if role == "host":
+            base.update({
+                "now": self.now_payload(True),
+                "upcoming": [{"singer": u["singer"], "singer_id": u["singer_id"], "title": u["item"].get("title"),
+                              "artist": u["item"].get("artist"), "uid": u["item"]["uid"],
+                              "source": u["item"].get("source")} for u in up],
+                "singers": [{"id": s["id"], "name": s["name"], "queue": s["queue"]} for s in st.singers],
+                "next_id": st.next_id,
+                "requests": [{"id": r["id"], "name": r["name"], "title": r["item"].get("title"),
+                              "artist": r["item"].get("artist"), "kind": r["item"].get("kind"), "at": r["at"]}
+                             for r in st.requests],
+                "approve_requests": bool(self.config["approve_requests"]),
+                "update": {"current": self.version, "latest": self.updater.latest, "installed": self.updater.installed},
+                "spotify": {"connected": self.spotify.connected, "enabled": bool(self.config["spotify_enabled"]),
+                            "has_playlist": bool(parse_context(self.config["spotify_playlist"])),
+                            "starting": self._starting,
+                            **self.break_info},
+                "jobs": self.creator.public_jobs(),
+                "displays": sum(1 for i in self.clients.values() if i["role"] == "display"),
+                "guests": sum(1 for i in self.clients.values() if i["role"] == "guest"),
+                "library_count": self.library.count(),
+                "history": st.history[-15:][::-1],
+                "player": self.player,
+                "ffmpeg": bool(shutil.which("ffmpeg")),
+                "youtube_search": bool(self.config["youtube_api_key"]),
+                "auto_start_seconds": self.config["auto_start_seconds"],
+            })
+            return base
+        base["now"] = self.now_payload(role == "display")
+        base["upcoming"] = [{"singer": u["singer"], "title": u["item"].get("title"),
+                             "artist": u["item"].get("artist")} for u in up[:12]]
+        if role == "guest":
+            token = info.get("token")
+            mine = []
+            for pos, u in enumerate(up):
+                if token and u["item"].get("added_by") == token:
+                    mine.append({"singer": u["singer"], "singer_id": u["singer_id"], "uid": u["item"]["uid"],
+                                 "title": u["item"].get("title"), "artist": u["item"].get("artist"),
+                                 "position": pos + 1})
+            base["mine"] = mine
+            base["pending"] = [{"id": r["id"], "singer": r["name"], "title": r["item"].get("title"),
+                                "artist": r["item"].get("artist")}
+                               for r in st.requests if token and r.get("token") == token]
+            cutoff = time.time() - 1800
+            base["declined"] = [{"title": d["title"], "singer": d["singer"]} for d in self.declined
+                                if token and d["token"] == token and d["at"] > cutoff]
+            base["approve"] = bool(self.config["approve_requests"])
+            base["youtube"] = bool(self.config["guest_youtube"])
+            base["youtube_search"] = bool(self.config["guest_youtube"] and self.config["youtube_api_key"])
+            base["max_songs"] = self.config["max_songs_per_singer"]
+        return base
+
+    def notify(self):
+        """Thread-safe: push fresh state to every connected page (debounced)."""
+        if not self.loop or self._pending:
+            return
+        self._pending = True
+        self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._flush()))
+
+    async def _flush(self):
+        await asyncio.sleep(0.05)
+        self._pending = False
+        for ws, info in list(self.clients.items()):
+            if not info.get("hello"):
+                continue
+            try:
+                await ws.send_json(self.payload(info))
+            except Exception:
+                self.clients.pop(ws, None)
+
+    async def send(self, role, message):
+        for ws, info in list(self.clients.items()):
+            if info["role"] == role and info.get("hello"):
+                with contextlib.suppress(Exception):
+                    await ws.send_json(message)
+
+    async def cmd(self, cmd, **kw):
+        await self.send("display", {"type": "cmd", "cmd": cmd, **kw})
+
+    async def toast(self, message, ws=None, level="info"):
+        msg = {"type": "toast", "message": message, "level": level}
+        if ws is not None:
+            with contextlib.suppress(Exception):
+                await ws.send_json(msg)
+        else:
+            await self.send("host", msg)
+
+    async def check_updates(self, announce=True):
+        try:
+            info = await asyncio.get_running_loop().run_in_executor(None, self.updater.check)
+        except Exception as e:
+            self.updater.error = str(e)
+            raise
+        if info["available"] and announce and self._update_announced != info["latest"]:
+            self._update_announced = info["latest"]
+            await self.toast(f"Karaoke Night {info['latest']} is available. Click “Update now” at the top of this window.")
+        self.notify()
+        return info
+
+    async def _ticker(self):
+        # Keeps Create Track progress moving on the host page, polls Spotify, and checks for updates.
+        next_update_check = time.time() + 15
+        while True:
+            await asyncio.sleep(2)
+            if self.creator.busy():
+                self.notify()
+            with contextlib.suppress(Exception):
+                await self._poll_spotify()
+            if self.config["auto_check_updates"] and time.time() > next_update_check and not self.updater.installed:
+                next_update_check = time.time() + 6 * 3600
+                with contextlib.suppress(Exception):
+                    await self.check_updates()
+
+    # ------------------------------------------------------------------ auto start
+    def cancel_auto(self):
+        if self.auto_task:
+            self.auto_task.cancel()
+        self.auto_task, self.auto_at = None, None
+
+    def schedule_auto(self):
+        self.cancel_auto()
+        secs = int(self.config["auto_start_seconds"] or 0)
+        if secs > 0 and self.state.has_upcoming():
+            self.auto_at = time.time() + secs
+
+            async def go():
+                await asyncio.sleep(secs)
+                self.auto_task, self.auto_at = None, None
+                if self.state.status != "playing" and self.state.has_upcoming():
+                    await self.start_singer()
+                    self.notify()
+
+            self.auto_task = asyncio.ensure_future(go())
+
+    # ------------------------------------------------------------------ Spotify break music
+    def sp_ready(self):
+        return (bool(self.config["spotify_enabled"]) and self.spotify.connected
+                and bool(parse_context(self.config["spotify_playlist"])))
+
+    async def _sp(self, fn, *args):
+        try:
+            result = await asyncio.get_running_loop().run_in_executor(self.sp_exec, fn, *args)
+            self.break_info["error"] = ""
+            self._sp_last_error = ""
+            return result
+        except SpotifyError as e:
+            self.break_info["error"] = str(e)
+            if str(e) != self._sp_last_error:      # don't repeat the same message every break
+                self._sp_last_error = str(e)
+                await self.toast(f"Spotify: {e}", level="error")
+            self.notify()
+            raise
+
+    def break_on(self, force=False):
+        """Start the playlist (between singers)."""
+        if not (self.sp_ready() or (force and self.spotify.connected)):
+            return
+        ctx = parse_context(self.config["spotify_playlist"])
+        if not ctx:
+            asyncio.ensure_future(self.toast("Add a Spotify playlist link in Settings first.", level="error"))
+            return
+
+        self._fade_gen += 1
+        gen = self._fade_gen
+
+        async def go():
+            vol = int(self.config["spotify_volume"] or 0) or None
+            fade = float(self.config["spotify_fade_seconds"] or 0)
+            with contextlib.suppress(SpotifyError):
+                device = await self._sp(self.spotify.play_break, ctx, bool(self.config["spotify_shuffle"]), vol,
+                                        fade, lambda: self._fade_gen != gen)
+                self.break_info.update(state="playing", device=device or "")
+                self._sp_poll_at = 0
+                self.notify()
+        asyncio.ensure_future(go())
+
+    def break_off(self, force=False):
+        """Pause the playlist (a singer is starting)."""
+        if not ((self.config["spotify_enabled"] or force) and self.spotify.connected):
+            return
+
+        asyncio.ensure_future(self.fade_out_music(force))
+
+    async def fade_out_music(self, force=False):
+        """Fade the break music out and pause it. Returns when it's quiet (or after a time limit)."""
+        if not ((self.config["spotify_enabled"] or force) and self.spotify.connected):
+            return
+        self._fade_gen += 1   # stop any fade-in that's still going
+        fade = float(self.config["spotify_fade_seconds"] or 0)
+        with contextlib.suppress(SpotifyError, asyncio.TimeoutError):
+            await asyncio.wait_for(asyncio.shield(self._sp(self.spotify.fade_out_and_pause, fade)), fade + 6)
+        self.break_info["state"] = "paused"
+        self.notify()
+
+    async def start_singer(self, sid=None, uid=None):
+        """Fade the music out, then start the next singer (or a chosen song)."""
+        if self._starting:
+            return True   # a start is already under way (e.g. a double-click)
+        self._starting = True
+        self.notify()
+        try:
+            if self.break_info.get("state") == "playing":
+                await self.fade_out_music()
+            elif self.spotify.connected and self.config["spotify_enabled"]:
+                asyncio.ensure_future(self.fade_out_music())
+            return self.state.start(sid, uid)
+        finally:
+            self._starting = False
+
+    async def _poll_spotify(self):
+        if not self.spotify.connected or time.time() < self._sp_poll_at:
+            return
+        self._sp_poll_at = time.time() + (5 if self.state.status != "playing" else 20)
+        try:
+            np = await asyncio.get_running_loop().run_in_executor(self.sp_exec, self.spotify.now_playing)
+        except Exception:
+            return
+        before = dict(self.break_info)
+        if np:
+            self.break_info.update(track=np["track"], artist=np["artist"], device=np["device"],
+                                   state="playing" if np["playing"] else "paused")
+        else:
+            self.break_info.update(track="", artist="", state="off")
+        if before != self.break_info:
+            self.notify()
+
+    # ------------------------------------------------------------------ host actions
+    async def handle_action(self, msg, ws):
+        a = msg.get("action")
+        S = self.state
+        now = S.now
+        try:
+            if a == "add_singer":
+                S.add_singer(msg.get("name"))
+            elif a == "remove_singer":
+                S.remove_singer(msg.get("singer_id"))
+            elif a == "rename_singer":
+                S.rename_singer(msg.get("singer_id"), msg.get("name"))
+            elif a == "move_singer":
+                S.move_singer(msg.get("singer_id"), int(msg.get("dir", 1)))
+            elif a == "reorder_singers":
+                S.reorder(msg.get("order") or [])
+            elif a == "set_next":
+                S.set_next(msg.get("singer_id"))
+            elif a == "add_song":
+                item = self.make_item(msg.get("song") or {})
+                sid = msg.get("singer_id")
+                if not sid:
+                    sid = S.add_singer(msg.get("singer_name"))["id"]
+                S.add_song(sid, item, "host")
+                await self.toast(f"Added “{item['title']}” for {S.singer(sid)['name']}.", ws)
+            elif a == "accept_request":
+                r = S.take_request(msg.get("id"))
+                if r:
+                    self._accept_request(r)
+            elif a == "accept_all":
+                for r in list(S.requests):
+                    if S.take_request(r["id"]):
+                        self._accept_request(r)
+            elif a == "decline_request":
+                r = S.take_request(msg.get("id"))
+                if r:
+                    self.declined.append({"token": r.get("token"), "singer": r["name"],
+                                          "title": r["item"].get("title"), "at": time.time()})
+                    self.declined = self.declined[-200:]
+            elif a == "set_approve":
+                self.config.update({"approve_requests": bool(msg.get("value"))})
+            elif a == "check_updates":
+                try:
+                    info = await self.check_updates(announce=False)
+                except Exception as e:
+                    raise Problem(f"Couldn't check for updates: {e}")
+                await self.toast(f"Update available: {info['latest']}." if info["available"]
+                                 else f"You have the latest version ({info['current']}).", ws)
+            elif a == "install_update":
+                await self.toast("Downloading the update…", ws)
+                try:
+                    v = await asyncio.get_running_loop().run_in_executor(None, self.updater.install)
+                except Exception as e:
+                    raise Problem(f"The update failed and nothing was changed: {e}")
+                await self.toast(f"Version {v} is installed. Restart Karaoke Night to use it.", ws)
+            elif a == "restart_app":
+                await self.toast("Restarting…", ws)
+                self.state.save()
+                with open(os.path.join(self.data_dir, "restarting"), "w") as f:
+                    f.write(str(time.time()))
+                asyncio.get_running_loop().call_later(0.8, lambda: os._exit(RESTART_EXIT_CODE))
+            elif a == "remove_song":
+                S.remove_song(msg.get("singer_id"), msg.get("uid"))
+            elif a == "move_song":
+                S.move_song(msg.get("singer_id"), msg.get("uid"), int(msg.get("dir", 1)))
+            elif a == "start_next":
+                self.cancel_auto()
+                if not S.has_upcoming():
+                    raise Problem("Nobody has a song queued.")
+                if not await self.start_singer():
+                    raise Problem("Nobody has a song queued.")
+            elif a == "play_now":
+                self.cancel_auto()
+                if not await self.start_singer(msg.get("singer_id"), msg.get("uid")):
+                    raise Problem("That song isn't queued any more.")
+            elif a == "stop":
+                S.finish()
+                await self.cmd("stop")
+                self.schedule_auto()
+                self.break_on()
+            elif a == "requeue":
+                S.requeue_current()
+                await self.cmd("stop")
+                self.break_on()
+            elif a == "break_play":
+                if S.status == "playing":
+                    raise Problem("A song is playing. Break music starts again when it ends.")
+                self.break_on(force=True)
+            elif a == "break_pause":
+                self.break_off(force=True)
+            elif a == "break_next":
+                with contextlib.suppress(SpotifyError):
+                    await self._sp(self.spotify.next_track)
+                    self._sp_poll_at = time.time() + 1
+            elif a == "set_break_enabled":
+                on = bool(msg.get("value"))
+                self.config.update({"spotify_enabled": on})
+                if on and S.status != "playing":
+                    self.break_on()
+                elif not on:
+                    self.break_off(force=True)
+            elif a in ("pause", "resume", "restart"):
+                await self.cmd(a)
+            elif a == "seek":
+                await self.cmd("seek", value=float(msg.get("value", 0)))
+            elif a == "set_key" and now:
+                now["key"] = max(-6, min(6, int(msg.get("value", 0))))
+                await self.cmd("key", value=now["key"])
+            elif a == "set_vocal" and now:
+                now["vocal"] = max(0.0, min(1.0, float(msg.get("value", 0))))
+                await self.cmd("vocal", value=now["vocal"])
+            elif a == "set_offset" and now:
+                now["offset_ms"] = max(-15000, min(15000, int(msg.get("value", 0))))
+                sid = now["item"].get("song_id")
+                if sid:
+                    self.prefs.setdefault(sid, {})["offset_ms"] = now["offset_ms"]
+                    self._save_prefs()
+                await self.cmd("offset", value=now["offset_ms"])
+            elif a == "set_volume":
+                await self.cmd("volume", value=max(0.0, min(1.0, float(msg.get("value", 1)))))
+            elif a == "clear_night":
+                self.cancel_auto()
+                S.clear()
+                await self.cmd("stop")
+                self.break_on()
+            elif a == "rescan":
+                n = await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
+                await self.toast(f"Library scanned: {n} songs.", ws)
+            elif a == "dismiss_jobs":
+                self.creator.dismiss_finished()
+            elif a == "cancel_auto":
+                self.cancel_auto()
+            elif a == "fetch_lyrics":
+                await self._fetch_lyrics(msg, ws)
+            else:
+                return
+        except Problem as e:
+            await self.toast(str(e), ws, "error")
+        except ValueError as e:
+            await self.toast(str(e), ws, "error")
+        if a == "start_next" or a == "play_now":
+            n = S.now
+            if n and n["item"].get("song_id"):
+                n["offset_ms"] = self.prefs.get(n["item"]["song_id"], {}).get("offset_ms", 0)
+        self.notify()
+
+    def _accept_request(self, r):
+        singer = self.state.add_singer(r["name"], r.get("token"))
+        self.state.add_song(singer["id"], r["item"], r.get("token") or "guest")
+
+    async def _fetch_lyrics(self, msg, ws):
+        song = self.library.get(msg.get("song_id"))
+        if not song or song["kind"] != "audio":
+            raise Problem("Lyrics can only be fetched for audio tracks.")
+        artist = msg.get("artist") or song["artist"]
+        title = msg.get("title") or song["title"]
+
+        def work():
+            duration = None
+            try:
+                import mutagen
+                f = mutagen.File(song["media"])
+                duration = f.info.length if f else None
+            except Exception:
+                pass
+            return online.find_lyrics(artist, title, duration)
+
+        lyr = await asyncio.get_running_loop().run_in_executor(None, work)
+        if not lyr:
+            raise Problem(f"No lyrics found for {artist} – {title}.")
+        base = os.path.splitext(song["media"])[0]
+        for ext in (".lrc", ".txt"):
+            with contextlib.suppress(OSError):
+                os.remove(base + ext)
+        if lyr.get("synced"):
+            with open(base + ".lrc", "w", encoding="utf-8") as f:
+                f.write(lyr["synced"])
+            text = "Synced lyrics saved."
+        else:
+            with open(base + ".txt", "w", encoding="utf-8") as f:
+                f.write(lyr["plain"])
+            text = "Only unsynced lyrics were found; saved them."
+        await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
+        await self.toast(text, ws)
+
+    async def handle_player(self, msg):
+        ev = msg.get("event")
+        now = self.state.now
+        current = bool(now) and msg.get("perf_id") == now["perf_id"]
+        if ev == "status" and current:
+            self.player = {"perf_id": now["perf_id"], "position": msg.get("position", 0),
+                           "duration": msg.get("duration", 0), "paused": bool(msg.get("paused")),
+                           "needs_click": bool(msg.get("needs_click"))}
+            await self.send("host", {"type": "player", **self.player})
+        elif ev == "ended" and current:
+            self.state.finish()
+            self.player = {}
+            self.schedule_auto()
+            self.break_on()
+            self.notify()
+        elif ev == "error" and current:
+            item = now["item"]
+            reason = str(msg.get("message") or "unknown error").rstrip(". ")
+            if item.get("source") == "youtube" and msg.get("code") in (2, 5, 100, 101, 150, 152, 153):
+                # YouTube refused this video: hide it from future searches and move straight on.
+                self.block_youtube(item["yt_id"])
+                self.state.finish()
+                self.player = {}
+                await self.cmd("stop")
+                self.schedule_auto()
+                self.break_on()
+                self.notify()
+                await self.toast(f"Skipped “{item.get('title')}” for {now['singer']}: {reason}. "
+                                 "It won't appear in YouTube searches again. Pick another version for them.",
+                                 level="error")
+            else:
+                await self.toast(f"Couldn't play “{item.get('title')}”: {reason}. Press End song to move on.",
+                                 level="error")
+
+    # ------------------------------------------------------------------ web app
+    def _build(self):
+        @contextlib.asynccontextmanager
+        async def lifespan(_app):
+            self.loop = asyncio.get_running_loop()
+            await self.loop.run_in_executor(None, self.library.scan)
+            ticker = asyncio.ensure_future(self._ticker())
+            yield
+            ticker.cancel()
+
+        app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+        app.mount("/static", StaticFiles(directory=self.static_dir), name="static")
+        static = self.static_dir
+
+        def page(name):
+            return FileResponse(os.path.join(static, name), headers={"Cache-Control": "no-store"})
+
+        @app.get("/")
+        async def guest_page():
+            return page("request.html")
+
+        @app.get("/host")
+        async def host_page(request: Request):
+            if not self.is_local(request.client):
+                return RedirectResponse("/")
+            return page("host.html")
+
+        @app.get("/display")
+        async def display_page(request: Request):
+            if not (self.is_local(request.client) or self.config["remote_display"]):
+                return RedirectResponse("/")
+            return page("display.html")
+
+        @app.get("/favicon.ico")
+        async def favicon():
+            svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" '
+                   'fill="#ff4fa3"/><text x="32" y="44" font-size="34" text-anchor="middle">🎤</text></svg>')
+            return Response(svg, media_type="image/svg+xml")
+
+        @app.get("/api/qr.svg")
+        async def qr():
+            import segno
+            buf = io.BytesIO()
+            segno.make(self.guest_url(), error="m").save(buf, kind="svg", scale=10, border=2,
+                                                         dark="#14101f", light="#ffffff")
+            return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+        @app.get("/api/search")
+        async def search(q: str = "", limit: int = 60):
+            results, total = self.library.search(q, max(1, min(limit, 300)))
+            return {"results": results, "total": total, "scanning": self.library.scanning}
+
+        @app.get("/api/youtube/search")
+        async def yt_search(request: Request, q: str):
+            local = self.is_local(request.client)
+            if not local and not self.config["guest_youtube"]:
+                return JSONResponse({"error": "YouTube requests are turned off."}, 403)
+            key = self.config["youtube_api_key"]
+            if not key:
+                return JSONResponse({"error": "YouTube search needs an API key (see Settings). "
+                                              "You can still paste a YouTube link."}, 400)
+            try:
+                res = await asyncio.get_running_loop().run_in_executor(
+                    None, lambda: online.youtube_search(key, q, region=self.config["youtube_region"].upper(),
+                                                        blocked=self.yt_blocked))
+            except Exception as e:
+                return JSONResponse({"error": str(e)}, 502)
+            return {"results": res}
+
+        @app.get("/api/youtube/info")
+        async def yt_info(url: str):
+            yt = online.parse_youtube_id(url)
+            if not yt:
+                return JSONResponse({"error": "That doesn't look like a YouTube link."}, 400)
+            try:
+                return await asyncio.get_running_loop().run_in_executor(None, online.youtube_info, yt)
+            except Exception as e:
+                return JSONResponse({"error": str(e)}, 400)
+
+        @app.post("/api/request")
+        async def guest_request(request: Request):
+            body = await request.json()
+            name = (body.get("name") or "").strip()
+            token = (body.get("token") or "")[:64] or None
+            song = body.get("song") or {}
+            if not name:
+                return JSONResponse({"error": "Enter your name first."}, 400)
+            if song.get("source") == "youtube" and not self.config["guest_youtube"]:
+                return JSONResponse({"error": "YouTube requests are turned off tonight."}, 403)
+            try:
+                item = self.make_item(song)
+                existing = self.state.singer_by_name(name)
+                waiting = (len(existing["queue"]) if existing else 0) + self.state.pending_count(name)
+                limit = int(self.config["max_songs_per_singer"] or 0)
+                if limit and waiting >= limit:
+                    return JSONResponse({"error": f"You already have {limit} songs waiting. "
+                                                  "Sing one first!"}, 400)
+                if self.config["approve_requests"]:
+                    self.state.add_request(name, token, item)
+                    self.notify()
+                    await self.toast(f"{name} wants to sing “{item['title']}”. Accept or decline it under "
+                                     "Song requests.")
+                    return {"ok": True, "pending": True}
+                singer = self.state.add_singer(name, token)
+                self.state.add_song(singer["id"], item, token or "guest")
+            except (Problem, ValueError) as e:
+                return JSONResponse({"error": str(e)}, 400)
+            self.notify()
+            await self.toast(f"{singer['name']} requested “{item['title']}”.")
+            return {"ok": True, "singer_id": singer["id"]}
+
+        @app.post("/api/request/remove")
+        async def guest_remove(request: Request):
+            body = await request.json()
+            if body.get("request_id"):
+                ok = self.state.cancel_request(body["request_id"], body.get("token") or "")
+            else:
+                ok = self.state.remove_song(body.get("singer_id"), body.get("uid"), token=body.get("token") or "")
+            self.notify()
+            return {"ok": ok}
+
+        @app.post("/api/create")
+        async def create(request: Request, files: list[UploadFile] = File(...), artist: str = Form(""),
+                         title: str = Form(""), mode: str = Form("karaoke")):
+            if not self.is_local(request.client):
+                return JSONResponse({"error": "Only the host PC can create tracks."}, 403)
+            jobs = []
+            for uf in files:
+                name = os.path.basename(uf.filename or "song")
+                if os.path.splitext(name)[1].lower() not in INPUT_EXT:
+                    return JSONResponse({"error": f"{name}: not an audio or video file."}, 400)
+                dest = os.path.join(self.creator.incoming, f"{uuid.uuid4().hex[:8]}_{name}")
+                with open(dest, "wb") as out:
+                    shutil.copyfileobj(uf.file, out, 1024 * 1024)
+                single = len(files) == 1
+                jobs.append(self.creator.submit(dest, name, artist if single else "", title if single else "",
+                                                mode)["id"])
+            return {"ok": True, "jobs": jobs}
+
+        @app.get("/spotify/login")
+        async def spotify_login(request: Request):
+            if not self.is_local(request.client):
+                return RedirectResponse("/")
+            try:
+                return RedirectResponse(self.spotify.login_url(self.port))
+            except SpotifyError as e:
+                return RedirectResponse("/host?spotify_error=" + urllib.parse.quote(str(e)))
+
+        @app.get("/spotify/callback")
+        async def spotify_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+            if error:
+                msg = "Spotify sign-in was cancelled." if error == "access_denied" else f"Spotify sign-in failed: {error}"
+                return RedirectResponse("/host?spotify_error=" + urllib.parse.quote(msg))
+            try:
+                await asyncio.get_running_loop().run_in_executor(self.sp_exec, self.spotify.finish_login, code, state)
+            except SpotifyError as e:
+                return RedirectResponse("/host?spotify_error=" + urllib.parse.quote(str(e)))
+            self._sp_last_error = ""
+            self.break_info["error"] = ""
+            self.notify()
+            if self.state.status != "playing":
+                self.break_on()
+            return RedirectResponse("/host?spotify=connected")
+
+        @app.get("/api/spotify/status")
+        async def spotify_status(request: Request):
+            if not self.is_local(request.client):
+                return JSONResponse({"error": "forbidden"}, 403)
+            out = {"client_id_set": bool(self.spotify.client_id), "connected": self.spotify.connected,
+                   "redirect_uri": self.spotify.redirect_uri(self.port), "profile": None, "playlist_name": None}
+            if self.spotify.connected:
+                loop = asyncio.get_running_loop()
+                with contextlib.suppress(Exception):
+                    out["profile"] = await loop.run_in_executor(self.sp_exec, self.spotify.profile)
+                ctx = parse_context(self.config["spotify_playlist"])
+                if ctx:
+                    with contextlib.suppress(Exception):
+                        out["playlist_name"] = await loop.run_in_executor(self.sp_exec, self.spotify.context_name, ctx)
+            return out
+
+        @app.get("/api/spotify/playlists")
+        async def spotify_playlists(request: Request):
+            if not self.is_local(request.client):
+                return JSONResponse({"error": "forbidden"}, 403)
+            try:
+                return {"playlists": await asyncio.get_running_loop().run_in_executor(self.sp_exec, self.spotify.playlists)}
+            except SpotifyError as e:
+                return JSONResponse({"error": str(e)}, 400)
+
+        @app.post("/api/spotify/disconnect")
+        async def spotify_disconnect(request: Request):
+            if not self.is_local(request.client):
+                return JSONResponse({"error": "forbidden"}, 403)
+            self.spotify.disconnect()
+            self.break_info.update(state="off", track="", artist="", error="")
+            self.notify()
+            return {"ok": True}
+
+        @app.get("/api/settings")
+        async def get_settings(request: Request):
+            if not self.is_local(request.client):
+                return JSONResponse({"error": "forbidden"}, 403)
+            return {"settings": self.config.data, "modes": {k: v[1] for k, v in MODES.items()},
+                    "paths": {"library": self.library_dir, "auto_import": self.importer.folder,
+                              "created": self.creator.out_dir}}
+
+        @app.post("/api/settings")
+        async def set_settings(request: Request):
+            if not self.is_local(request.client):
+                return JSONResponse({"error": "forbidden"}, 403)
+            body = await request.json()
+            clean = {}
+            for k, v in body.items():
+                if k not in DEFAULTS or k == "port":
+                    continue
+                d = DEFAULTS[k]
+                if isinstance(d, bool):
+                    clean[k] = bool(v)
+                elif isinstance(d, int):
+                    clean[k] = max(0, int(v))
+                elif isinstance(d, list):
+                    clean[k] = [str(x).strip() for x in v if str(x).strip()]
+                else:
+                    clean[k] = str(v).strip()
+            if clean.get("spotify_playlist", self.config["spotify_playlist"]) != self.config["spotify_playlist"]:
+                self.spotify.started_context = None   # start the new playlist from the top next break
+            folders_changed = "library_folders" in clean and clean["library_folders"] != self.config["library_folders"]
+            self.config.update(clean)
+            if folders_changed:
+                await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
+            self.notify()
+            missing = [f for f in self.config["library_folders"] if not os.path.isdir(f)]
+            return {"ok": True, "missing_folders": missing}
+
+        parts = {"media": "media", "cdg": "cdg", "lyrics": "lyrics", "vocals": "vocals"}
+
+        @app.get("/media/{sid}/{part}")
+        async def media(request: Request, sid: str, part: str):
+            if not (self.is_local(request.client) or self.config["remote_display"]):
+                return JSONResponse({"error": "forbidden"}, 403)
+            song = self.library.get(sid)
+            path = song.get(parts.get(part, "")) if song else None
+            if not path or not os.path.exists(path):
+                return JSONResponse({"error": "not found"}, 404)
+            kw = {}
+            if part == "lyrics":
+                kw["media_type"] = "text/plain; charset=utf-8"
+            elif part == "cdg":
+                kw["media_type"] = "application/octet-stream"
+            return FileResponse(path, **kw)
+
+        @app.websocket("/ws")
+        async def ws_endpoint(ws: WebSocket):
+            await ws.accept()
+            info = {"role": "guest", "token": None}
+            self.clients[ws] = info
+            local = self.is_local(ws.client)
+            try:
+                while True:
+                    msg = await ws.receive_json()
+                    t = msg.get("type")
+                    if t == "hello":
+                        role = msg.get("role")
+                        if role == "host" and not local:
+                            role = "guest"
+                        if role == "display" and not (local or self.config["remote_display"]):
+                            role = "guest"
+                        if role not in ("host", "display", "guest"):
+                            role = "guest"
+                        info.update(role=role, token=(msg.get("token") or None), hello=True)
+                        await ws.send_json(self.payload(info))
+                        self.notify()
+                    elif t == "action" and info["role"] == "host":
+                        await self.handle_action(msg, ws)
+                    elif t == "player" and info["role"] == "display":
+                        await self.handle_player(msg)
+                    elif t == "ping":
+                        await ws.send_json({"type": "pong"})
+            except (WebSocketDisconnect, RuntimeError):
+                pass
+            finally:
+                self.clients.pop(ws, None)
+                self.notify()
+
+        return app
