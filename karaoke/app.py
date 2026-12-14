@@ -79,6 +79,7 @@ class KaraokeApp:
         self._sp_last_error = ""
         self._fade_gen = 0           # bumps whenever a newer command should stop a fade-in
         self._starting = False       # a singer is being started (after the music fades out)
+        self.tv = None               # TvWindow when running in app windows (set by main.py)
         self.updater = Updater(base_dir, self.config)
         self.version = self.updater.current_version()
         self._update_announced = None
@@ -182,6 +183,7 @@ class KaraokeApp:
                               "artist": r["item"].get("artist"), "kind": r["item"].get("kind"), "at": r["at"]}
                              for r in st.requests],
                 "approve_requests": bool(self.config["approve_requests"]),
+                "tv_control": self.tv is not None,
                 "update": {"current": self.version, "latest": self.updater.latest, "installed": self.updater.installed},
                 "spotify": {"connected": self.spotify.connected, "enabled": bool(self.config["spotify_enabled"]),
                             "has_playlist": bool(parse_context(self.config["spotify_playlist"])),
@@ -457,6 +459,18 @@ class KaraokeApp:
                 with open(os.path.join(self.data_dir, "restarting"), "w") as f:
                     f.write(str(time.time()))
                 asyncio.get_running_loop().call_later(0.8, lambda: os._exit(RESTART_EXIT_CODE))
+            elif a in ("tv_move", "tv_fullscreen"):
+                if not self.tv:
+                    raise Problem("Moving the TV window only works when Karaoke Night runs in its own windows.")
+                loop = asyncio.get_running_loop()
+                try:
+                    if a == "tv_move":
+                        await loop.run_in_executor(None, self.tv.move_to, int(msg.get("index", 0)), True)
+                    else:
+                        await loop.run_in_executor(None, self.tv.toggle_fullscreen)
+                except ValueError as e:
+                    raise Problem(str(e))
+                await ws.send_json({"type": "screens", **(await loop.run_in_executor(None, self.tv.screens))})
             elif a == "remove_song":
                 S.remove_song(msg.get("singer_id"), msg.get("uid"))
             elif a == "move_song":
@@ -821,6 +835,14 @@ class KaraokeApp:
             self.break_info.update(state="off", track="", artist="", error="")
             self.notify()
             return {"ok": True}
+
+        @app.get("/api/tv/screens")
+        async def tv_screens(request: Request):
+            if not self.is_local(request.client):
+                return JSONResponse({"error": "forbidden"}, 403)
+            if not self.tv:
+                return {"available": False}
+            return {"available": True, **(await asyncio.get_running_loop().run_in_executor(None, self.tv.screens))}
 
         @app.get("/api/settings")
         async def get_settings(request: Request):

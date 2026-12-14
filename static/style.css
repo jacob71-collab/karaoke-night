@@ -258,3 +258,14 @@ body.guest { min-height: 100%; }
 .upd-notes { white-space: pre-wrap; font: 13px/1.5 var(--font); background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0; max-height: 40vh; overflow: auto; }
 #btnUpdate { animation: glow 2s ease-in-out infinite alternate; }
 @keyframes glow { from { box-shadow: 0 0 0 rgba(255,79,163,0); } to { box-shadow: 0 0 18px rgba(255,79,163,.55); } }
+
+/* TV screen picker */
+.screen-map { position: relative; margin: 4px auto 6px; }
+.screen-tile { position: absolute; border: 2px solid var(--line); background: var(--bg2); border-radius: 10px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--muted);
+  transition: border-color .15s, background .15s; padding: 4px; text-align: center; }
+.screen-tile:hover { border-color: var(--accent); background: rgba(255,79,163,.1); color: var(--text); }
+.screen-tile.here { border-color: var(--good); background: rgba(61,220,151,.1); color: var(--text); }
+.screen-tile .num { font-size: 26px; font-weight: 800; line-height: 1; }
+.screen-tile .res { font-size: 11px; }
+.screen-tile .tag { font-size: 11px; font-weight: 700; color: var(--good); }

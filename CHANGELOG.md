@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.5
+- New 📺 TV screen button in the host window: a map of your monitors. Click one to move the lyrics window there, full screen. It also has a full-screen on/off switch.
+
 ## 1.2.4
 - YouTube: closed captions are switched off (karaoke videos already show the lyrics).
 - TV screen: removed the "Double-click for full screen" text (double-clicking still works).

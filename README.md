@@ -25,7 +25,7 @@ On macOS or Linux, run `./start.sh` instead.
 
 1. Connect the TV with HDMI and set Windows to **Extend** the displays (`Win + P` → Extend).
 2. Start the app. The host window opens on your laptop. The TV window opens full screen on the second screen.
-   - If it opens on the wrong screen, drag it to the TV and **double-click** it to switch full screen on or off.
+   - If it opens on the wrong screen, click **📺 TV screen** in the host window and pick the right monitor. (You can also drag it and **double-click** it to switch full screen on or off.)
    - Sound plays wherever the TV window is. Pick your TV or speakers as the Windows sound output.
 3. Guests scan the QR code on the TV (or click **📱 Guest sign-up** to show it on your laptop). Their phones must be on **the same Wi-Fi** as the PC.
 4. Press **▶ Start** for each singer. When a song ends, the next singer's name comes up on the TV.

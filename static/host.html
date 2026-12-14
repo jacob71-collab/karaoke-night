@@ -16,6 +16,7 @@
     <span class="pill" id="pillLib"><span class="dot"></span><span>Library</span></span>
   </div>
   <button id="btnUpdate" class="primary" hidden></button>
+  <button id="btnTv">📺 TV screen</button>
   <button id="btnQr">📱 Guest sign-up</button>
   <button id="btnSettings">⚙ Settings</button>
 </header>
@@ -141,6 +142,14 @@
     </div>
     <div class="dlg-foot"><button type="button" data-close>Cancel</button><button class="primary" id="lyrGo">Find lyrics</button></div>
   </form>
+</dialog>
+
+<!-- TV screen -->
+<dialog id="tvDlg">
+  <div class="dlg-head"><h2>Where should the lyrics show?</h2><button class="ghost icon" data-close>✕</button></div>
+  <div class="dlg-body">
+    <div id="tvBody"></div>
+  </div>
 </dialog>
 
 <!-- Update -->

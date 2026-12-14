@@ -84,7 +84,7 @@ def main():
 
     if not args.browser:
         try:
-            open_app_windows(host_url, display_url)
+            open_app_windows(app, host_url, display_url)
             return
         except Exception as e:
             print(f"[windows] Couldn't open app windows ({e}); using the web browser instead.")
@@ -104,31 +104,33 @@ def main():
         pass
 
 
-def open_app_windows(host_url, display_url):
+def open_app_windows(app, host_url, display_url):
     import webview
+    from karaoke.tvwindow import TvWindow
 
     class DisplayApi:
         # Only methods are shared with the page. Anything stored here must start with "_":
         # pywebview walks every public attribute, and walking the native window object hangs the app.
         def __init__(self):
-            self._window = None
+            self._tv = None
 
         def toggle_fullscreen(self):
-            if self._window:
-                self._window.toggle_fullscreen()
+            if self._tv:
+                self._tv.toggle_fullscreen()
 
     api = DisplayApi()
     host = webview.create_window("Karaoke Night - Host", host_url, width=1440, height=900, min_size=(1000, 650))
     screens = list(getattr(webview, "screens", []) or [])
     kw = {"width": 1280, "height": 720, "js_api": api, "background_color": "#000000"}
-    if len(screens) > 1:
+    start_fullscreen = len(screens) > 1
+    if start_fullscreen:
         kw.update(screen=screens[1], fullscreen=True)   # second screen = the TV
     try:
         disp = webview.create_window("Karaoke Night - TV", display_url, **kw)
     except TypeError:  # older pywebview without the screen option
         kw.pop("screen", None)
         disp = webview.create_window("Karaoke Night - TV", display_url, **kw)
-    api._window = disp
+    api._tv = app.tv = TvWindow(disp, start_fullscreen)   # lets the host window move the TV window
     host.events.closed += lambda: os._exit(0)
     webview.start()
     os._exit(0)

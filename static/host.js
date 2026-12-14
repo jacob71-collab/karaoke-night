@@ -20,6 +20,7 @@ function onMessage(msg) {
     return;
   }
   if (msg.type === 'player') { player = msg; updateNowDynamic(); return; }
+  if (msg.type === 'screens') { renderScreens({ available: true, ...msg }); return; }
   if (msg.type === 'state') {
     const firstJobsDone = S ? doneIds(S.jobs) : null;
     S = msg;
@@ -554,6 +555,43 @@ $('#jobs').addEventListener('click', e => {
   const b = e.target.closest('[data-song]'); if (!b) return;
   const j = S.jobs.find(x => x.song_id === b.dataset.song);
   openPicker({ source: 'library', song_id: b.dataset.song, title: j?.title, artist: j?.artist });
+});
+
+// ---------------------------------------------------------------- TV screen picker
+function renderScreens(d) {
+  const body = $('#tvBody');
+  const tip = '<p class="help">Shortcut: click the TV window, then press <b>Win + Shift + ←</b> or <b>→</b> to move it to the next monitor. Double-click it to switch full screen on or off.</p>';
+  if (!d.available) {
+    body.innerHTML = `<p>Karaoke Night is running in your web browser, so it can't move the TV window for you.</p>${tip}
+      <p class="help">Tip: start it with <b>start.bat</b> (without --browser) to get the screen picker here.</p>`;
+    return;
+  }
+  const scr = d.screens || [];
+  if (scr.length < 2) {
+    body.innerHTML = `<p>Only one screen is connected right now. Plug in the TV (and set Windows to <b>Extend</b> with <b>Win + P</b>), then open this again.</p>
+      <div class="row"><button id="tvFs">${d.fullscreen ? 'Leave full screen' : 'Full screen'}</button></div>${tip}`;
+  } else {
+    const minX = Math.min(...scr.map(s => s.x)), minY = Math.min(...scr.map(s => s.y));
+    const maxX = Math.max(...scr.map(s => s.x + s.width)), maxY = Math.max(...scr.map(s => s.y + s.height));
+    const k = Math.min(500 / (maxX - minX), 220 / (maxY - minY));
+    const tiles = scr.map(s => `<div class="screen-tile ${s.index === d.current ? 'here' : ''}" data-i="${s.index}" title="Move the lyrics here"
+        style="left:${(s.x - minX) * k}px; top:${(s.y - minY) * k}px; width:${s.width * k - 6}px; height:${s.height * k - 6}px">
+        <span class="num">${s.number}</span><span class="res">${s.width}×${s.height}${s.main ? ' · main' : ''}</span>
+        ${s.index === d.current ? '<span class="tag">Lyrics are here</span>' : ''}</div>`).join('');
+    body.innerHTML = `<p class="muted" style="margin:0">Click a screen to move the lyrics there (full screen). The green one is where the lyrics are now.</p>
+      <div class="screen-map" style="width:${(maxX - minX) * k}px; height:${(maxY - minY) * k}px">${tiles}</div>
+      <div class="row"><button id="tvFs">${d.fullscreen ? 'Leave full screen' : 'Full screen'}</button><span class="grow"></span></div>${tip}`;
+  }
+  body.querySelectorAll('.screen-tile').forEach(t => t.addEventListener('click', () => {
+    t.innerHTML = '<span class="res">Moving…</span>';
+    conn.action('tv_move', { index: +t.dataset.i });
+  }));
+  $('#tvFs')?.addEventListener('click', () => conn.action('tv_fullscreen'));
+}
+$('#btnTv').addEventListener('click', async () => {
+  $('#tvBody').innerHTML = '<p class="muted">Looking for screens…</p>';
+  $('#tvDlg').showModal();
+  try { renderScreens(await getJSON('/api/tv/screens')); } catch (e) { $('#tvBody').textContent = e.message; }
 });
 
 // ---------------------------------------------------------------- QR + settings
