@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.6
+- Fixed "Expecting value: line 1 column 1" when starting a song with Spotify break music: Spotify sometimes replies in plain text, which the app now handles.
+- A Spotify problem can no longer stop a singer's song from starting; the music is paused without a fade if needed.
+
 ## 1.2.5
 - New 📺 TV screen button in the host window: a map of your monitors. Click one to move the lyrics window there, full screen. It also has a full-screen on/off switch.
 

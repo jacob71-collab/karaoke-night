@@ -324,6 +324,9 @@ class KaraokeApp:
                 await self.toast(f"Spotify: {e}", level="error")
             self.notify()
             raise
+        except Exception as e:  # anything unexpected becomes a Spotify message, never a crash in the caller
+            print(f"[spotify] unexpected error: {e!r}")
+            raise SpotifyError(f"Something went wrong talking to Spotify ({e}).") from e
 
     def break_on(self, force=False):
         """Start the playlist (between singers)."""
@@ -373,10 +376,13 @@ class KaraokeApp:
         self._starting = True
         self.notify()
         try:
-            if self.break_info.get("state") == "playing":
-                await self.fade_out_music()
-            elif self.spotify.connected and self.config["spotify_enabled"]:
-                asyncio.ensure_future(self.fade_out_music())
+            try:
+                if self.break_info.get("state") == "playing":
+                    await self.fade_out_music()
+                elif self.spotify.connected and self.config["spotify_enabled"]:
+                    asyncio.ensure_future(self.fade_out_music())
+            except Exception as e:  # Spotify trouble must never stop a singer from starting
+                print(f"[spotify] fade before song failed: {e!r}")
             return self.state.start(sid, uid)
         finally:
             self._starting = False

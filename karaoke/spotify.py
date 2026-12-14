@@ -162,7 +162,14 @@ class Spotify:
         try:
             with urllib.request.urlopen(req, timeout=15) as r:
                 raw = r.read()
-                return json.loads(raw.decode()) if raw.strip() else None
+                if not raw.strip():
+                    return None
+                try:
+                    return json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    # Spotify sometimes answers a command with plain text instead of JSON. The command still worked.
+                    print(f"[spotify] {method} {path}: reply wasn't JSON ({raw[:80]!r}), continuing")
+                    return None
         except urllib.error.HTTPError as e:
             if e.code == 401 and _retry:
                 self._access_token(force_refresh=True)
@@ -345,7 +352,10 @@ class Spotify:
 
     def fade_out_and_pause(self, fade=0.0):
         """Fade the music down, pause it, then put the volume back (while paused, so it's silent)."""
-        st = self._api("GET", "/me/player") or {}
+        st = self._api("GET", "/me/player")
+        if not isinstance(st, dict) or not st.get("device"):
+            self.pause()      # couldn't read the player: pause without a fade rather than risk playing over the singer
+            return
         dev = st.get("device") or {}
         if not st.get("is_playing"):
             return
