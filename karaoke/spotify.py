@@ -175,10 +175,23 @@ class Spotify:
         return {"name": d.get("display_name") or d.get("id") or "Spotify user"}
 
     def playlists(self):
-        d = self._api("GET", "/me/playlists", {"limit": 50}) or {}
-        return [{"name": p.get("name"), "uri": p.get("uri"),
-                 "tracks": (p.get("tracks") or p.get("items") or {}).get("total")}
-                for p in d.get("items", []) if p and p.get("uri")]
+        """Every playlist in your library: ones you made and ones you saved (followed)."""
+        my_id = (self._api("GET", "/me") or {}).get("id")
+        out, offset = [], 0
+        for _ in range(40):                      # up to 2,000 playlists, 50 per page
+            d = self._api("GET", "/me/playlists", {"limit": 50, "offset": offset}) or {}
+            for p in d.get("items", []):
+                if not p or not p.get("uri"):
+                    continue
+                owner = p.get("owner") or {}
+                out.append({"name": p.get("name") or "Untitled", "uri": p["uri"],
+                            "tracks": (p.get("items") or p.get("tracks") or {}).get("total"),
+                            "mine": bool(my_id) and owner.get("id") == my_id,
+                            "owner": owner.get("display_name") or owner.get("id") or ""})
+            if not d.get("next"):
+                break
+            offset += 50
+        return out
 
     def context_name(self, uri):
         kind, _, cid = uri.split(":")

@@ -645,14 +645,19 @@ $('#spPick').addEventListener('click', async () => {
   try {
     const { playlists } = await getJSON('/api/spotify/playlists');
     if (!playlists.length) { toast('No playlists found. Paste a playlist link instead.'); return; }
-    sel.innerHTML = '<option value="">Choose a playlist…</option>' + playlists.map(p => `<option value="${esc(p.uri)}">${esc(p.name)}${p.tracks ? ` (${p.tracks})` : ''}</option>`).join('');
+    const opt = p => `<option value="${esc(p.uri)}">${esc(p.name)}${p.mine ? '' : (p.owner ? ` · by ${esc(p.owner)}` : '')}${p.tracks ? ` (${p.tracks})` : ''}</option>`;
+    const sortName = (a, b) => a.name.localeCompare(b.name);
+    const mine = playlists.filter(p => p.mine).sort(sortName), saved = playlists.filter(p => !p.mine).sort(sortName);
+    sel.innerHTML = `<option value="">Choose a playlist (${playlists.length})…</option>`
+      + (mine.length ? `<optgroup label="Made by you">${mine.map(opt).join('')}</optgroup>` : '')
+      + (saved.length ? `<optgroup label="Saved playlists">${saved.map(opt).join('')}</optgroup>` : '');
     sel.hidden = false;
   } catch (e) { toast(`${e.message} You can paste a playlist link instead.`, 'error'); }
 });
 $('#spPlaylists').addEventListener('change', e => {
   if (!e.target.value) return;
   $('#sSpPlaylist').value = e.target.value;
-  $('#spPlaylistName').textContent = `Playlist: ${e.target.selectedOptions[0].textContent}`;
+  $('#spPlaylistName').textContent = `Playlist: ${e.target.selectedOptions[0].textContent.replace(/ \(\d+\)$/, '')}`;
 });
 // Coming back from Spotify's sign-in page
 {

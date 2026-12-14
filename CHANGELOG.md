@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.1
+- Spotify: "My playlists" now lists every playlist in your library, including saved ones, grouped into "Made by you" and "Saved playlists" (it used to stop after 50).
+
 ## 1.2.0
 - Updates: Karaoke Night checks GitHub for new versions and updates itself from the host window.
 - Spotify break music fades out before each singer and back in afterwards.
