@@ -134,6 +134,11 @@ code.path { background: var(--bg2); border: 1px solid var(--line); padding: 2px 
 .singer.open .singer-queue { display: block; }
 .qitem { display: flex; gap: 6px; align-items: center; padding: 5px 0; border-top: 1px dashed var(--line); font-size: 13.5px; }
 .qitem:first-child { border-top: 0; }
+.qitem { position: relative; }
+/* song buttons appear on hover, so the title and version get the full width */
+.qitem .qbtns { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: none; gap: 0;
+  background: linear-gradient(90deg, transparent, var(--bg2) 14px); padding-left: 18px; }
+.qitem:hover .qbtns, .qitem:focus-within .qbtns { display: flex; }
 
 /* song requests waiting for approval */
 .approve-toggle { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); margin-bottom: 12px; cursor: pointer; }
@@ -269,3 +274,7 @@ body.guest { min-height: 100%; }
 .screen-tile .num { font-size: 26px; font-weight: 800; line-height: 1; }
 .screen-tile .res { font-size: 11px; }
 .screen-tile .tag { font-size: 11px; font-weight: 700; color: var(--good); }
+
+/* karaoke version (brand / disc code / folder) */
+.ver { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 6px; background: rgba(124,92,255,.16);
+  color: #cbbcff; border: 1px solid rgba(124,92,255,.35); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }

@@ -106,7 +106,7 @@ async function search() {
     results = d.results;
     $('#results').innerHTML = results.length ? results.map((s, i) => `<div class="result" data-i="${i}">
         <div class="grow"><div class="r-title">${esc(s.title)}</div>
-          <div class="r-sub"><span class="ellipsis">${esc(s.artist || '')}</span>${s.kind === 'audio' && !s.lyrics_kind ? '<span class="badge warn">no lyrics</span>' : ''}</div></div>
+          <div class="r-sub"><span class="ellipsis">${esc(s.artist || '')}</span>${s.version ? `<span class="ver">${esc(s.version)}</span>` : ''}${s.kind === 'audio' && !s.lyrics_kind ? '<span class="badge warn">no lyrics</span>' : ''}</div></div>
         <button class="primary g-add">+ Add</button></div>`).join('')
       : `<div class="empty-state">${q ? 'No songs match that.' + (S?.youtube ? '<br>Try the ▶ YouTube tab.' : '') : 'No songs in the library yet.'}</div>`;
   } catch (e) { toast(e.message, 'error'); }

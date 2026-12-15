@@ -5,6 +5,8 @@ import threading
 
 DEFAULTS = {
     "port": 8765,
+    # Names for karaoke disc codes the app doesn't know yet, one per line: "SGB = Sing Hits"
+    "brand_codes": "",
     # Extra folders to scan for karaoke files (the built-in "library" folder is always scanned).
     "library_folders": [],
     # Free key from Google Cloud Console (YouTube Data API v3). Empty = paste-a-link only.

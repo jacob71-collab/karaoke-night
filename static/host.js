@@ -167,12 +167,15 @@ function renderSingers() {
       </div>
       <div class="singer-queue">
         ${q.length ? q.map(it => `<div class="qitem" data-uid="${it.uid}">
-            <span class="badge ${it.kind}">${KIND_LABEL[it.kind] || ''}</span>${ytBadge(it.yt)}
-            <span class="grow ellipsis" title="${esc(it.title)} – ${esc(it.artist)}">${esc(it.title)} <span class="dim">· ${esc(it.artist)}</span></span>
-            <button class="ghost icon" data-act="playnow" title="Play this now">▶</button>
-            <button class="ghost icon" data-act="sup" title="Move up">▲</button>
-            <button class="ghost icon" data-act="sdown" title="Move down">▼</button>
-            <button class="ghost icon danger" data-act="sremove" title="Remove">✕</button>
+            <span class="grow" style="min-width:0" title="${esc(it.title)} – ${esc(it.artist)}${it.version ? ' (' + esc(it.version) + ')' : ''}">
+              <span class="ellipsis" style="display:block">${esc(it.title)}</span>
+              <span class="ellipsis dim small" style="display:block">${it.kind === 'youtube' ? '<span class="badge youtube">YT</span>' + ytBadge(it.yt) + ' ' : ''}${esc(it.artist)}${it.version ? ` <span class="ver">${esc(it.version)}</span>` : ''}</span></span>
+            <span class="qbtns">
+              <button class="ghost icon" data-act="playnow" title="Play this now">▶</button>
+              <button class="ghost icon" data-act="sup" title="Move up">▲</button>
+              <button class="ghost icon" data-act="sdown" title="Move down">▼</button>
+              <button class="ghost icon danger" data-act="sremove" title="Remove">✕</button>
+            </span>
           </div>`).join('') : '<div class="dim small" style="padding:4px 0">Nothing queued. Pick a song on the right.</div>'}
       </div>
     </div>`;
@@ -256,7 +259,7 @@ function buildNow() {
     html += `<div class="now-card">
       <div class="now-label">Singing now</div>
       <div class="now-singer">${esc(n.singer)}</div>
-      <div class="now-song"><b>${esc(n.title)}</b> <span class="artist">· ${esc(n.artist)}</span> <span class="badge ${n.kind}">${KIND_LABEL[n.kind] || ''}</span></div>
+      <div class="now-song"><b>${esc(n.title)}</b> <span class="artist">· ${esc(n.artist)}</span> <span class="badge ${n.kind}">${KIND_LABEL[n.kind] || ''}</span>${n.version ? ` <span class="ver">${esc(n.version)}</span>` : ''}</div>
       <div class="notice" id="clickWarn" hidden style="margin-top:12px">The TV is waiting for a click before it can play sound. Click once anywhere on the TV window.</div>
       <div class="progress" id="prog"><div class="fill"></div></div>
       <div class="times"><span id="tPos">0:00</span><span id="tDur">0:00</span></div>
@@ -386,7 +389,7 @@ function renderUpnext() {
   $('#upCount').textContent = up.length ? `${up.length}` : '';
   $('#upnext').innerHTML = up.length ? up.map((u, i) => `<li data-sid="${u.singer_id}" data-uid="${u.uid}">
       <span class="n">${i + 1}</span><span class="who ellipsis">${esc(u.singer)}</span>
-      <span class="grow ellipsis">${esc(u.title)} <span class="dim">· ${esc(u.artist)}</span></span>
+      <span class="grow ellipsis">${esc(u.title)} <span class="dim">· ${esc(u.artist)}</span>${u.version ? ` <span class="ver">${esc(u.version)}</span>` : ''}</span>
       ${u.source === 'youtube' ? '<span class="badge youtube">YT</span>' + ytBadge(u.yt) : ''}
       <button class="ghost icon playnow" title="Play this now">▶</button></li>`).join('')
     : '<li class="dim">Nobody is waiting.</li>';
@@ -413,10 +416,11 @@ async function searchLibrary() {
     const d = await getJSON(`/api/search?q=${encodeURIComponent(q)}&limit=150`);
     libResults = d.results;
     $('#libCount').textContent = d.total ? `${d.total} song${d.total === 1 ? '' : 's'}${d.total > d.results.length ? `, showing ${d.results.length}` : ''}` : '';
-    $('#libResults').innerHTML = d.results.length ? d.results.map((s, i) => `<div class="result" data-i="${i}">
+    $('#libResults').innerHTML = d.results.length ? d.results.map((s, i) => `<div class="result" data-i="${i}" title="${esc(s.file)}">
         <div class="grow">
           <div class="r-title ellipsis">${esc(s.title)}</div>
           <div class="r-sub"><span class="ellipsis">${esc(s.artist || 'Unknown artist')}</span>
+            ${s.version ? `<span class="ver" title="${esc(s.file)}">${esc(s.version)}</span>` : ''}
             <span class="badge ${s.kind}">${KIND_LABEL[s.kind]}</span>
             ${s.kind === 'audio' && !s.lyrics_kind ? '<span class="badge warn">no lyrics</span>' : ''}
             ${s.kind === 'audio' && s.lyrics_kind === 'plain' ? '<span class="badge warn">unsynced</span>' : ''}
@@ -434,7 +438,7 @@ $('#libResults').addEventListener('click', e => {
   const r = e.target.closest('.result'); const b = e.target.closest('[data-act]');
   if (!r || !b) return;
   const s = libResults[+r.dataset.i];
-  if (b.dataset.act === 'add') openPicker({ source: 'library', song_id: s.id, title: s.title, artist: s.artist });
+  if (b.dataset.act === 'add') openPicker({ source: 'library', song_id: s.id, title: s.title, artist: s.artist, version: s.version });
   if (b.dataset.act === 'lyrics') openLyrics(s);
 });
 
@@ -466,7 +470,7 @@ $('#ytResults').addEventListener('click', e => {
 // ---------------------------------------------------------------- picker
 function openPicker(song) {
   pickTarget = song;
-  $('#pickSong').innerHTML = `<b>${esc(song.title)}</b> · ${esc(song.artist || song.channel || '')}`;
+  $('#pickSong').innerHTML = `<b>${esc(song.title)}</b> · ${esc(song.artist || song.channel || '')}${song.version ? ` <span class="ver">${esc(song.version)}</span>` : ''}`;
   const order = S ? rotationOrder() : [];
   $('#pickList').innerHTML = order.length ? order.map(s => `<button data-id="${s.id}"><span>${esc(s.name)}</span><span class="dim small">${s.queue.length} queued</span></button>`).join('')
     : '<div class="dim small">No singers yet. Type a name below.</div>';
@@ -647,6 +651,7 @@ async function loadSettings() {
   $('#sNextCount').value = s.tv_next_count ?? 3;
   $('#sAutoMode').value = s.auto_import_mode;
   $('#sFolders').value = (s.library_folders || []).join('\n');
+  $('#sBrands').value = s.brand_codes || '';
   $('#sRemote').checked = !!s.remote_display;
   $('#sDml').checked = !!s.use_directml;
   $('#pLib').textContent = paths.library;
@@ -677,7 +682,7 @@ $('#sSave').addEventListener('click', async () => {
       youtube_region: $('#sRegion').value.trim().toUpperCase(),
       max_songs_per_singer: +$('#sMax').value || 0, auto_start_seconds: +$('#sAuto').value || 0,
       tv_next_count: Math.max(0, Math.min(10, Math.round(+$('#sNextCount').value || 0))),
-      auto_import_mode: $('#sAutoMode').value, library_folders: $('#sFolders').value.split('\n'),
+      auto_import_mode: $('#sAutoMode').value, library_folders: $('#sFolders').value.split('\n'), brand_codes: $('#sBrands').value,
       remote_display: $('#sRemote').checked, use_directml: $('#sDml').checked,
       ...spotifyFields(), auto_check_updates: $('#sAutoUpd').checked,
     });

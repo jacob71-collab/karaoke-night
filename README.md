@@ -49,7 +49,7 @@ Put karaoke files in the **`library`** folder, or add other folders in **⚙ Set
 | `Artist - Title.mp3` + `Artist - Title.cdg` | Classic MP3+G karaoke discs. Unzip `.zip` packs first. |
 | `Artist - Title.mp3` + `Artist - Title.lrc` | An instrumental plus synced lyrics (what Create Track makes) |
 
-Names like `SC8001-01 - Artist - Title` work too; the disc number is ignored.
+Names like `SC8001-01 - Artist - Title` work too. The disc code becomes the song's **version label**, so when you have several versions of a song you can tell them apart: `SC` = Sound Choice, `CB` = Chartbuster, `SF` = Sunfly, `PHM` = Pop Hits Monthly, `THM` = Top Hits Monthly. Name other codes in **⚙ Settings → Karaoke brand codes** (for example `SGB = Sing Hits`). Files without a code show their folder name instead, so a folder like `Sunfly Vol 12` works as a label too. You can also search by version, e.g. "prayer chartbuster".
 
 ## 4. Create Track: make your own karaoke tracks
 

@@ -16,22 +16,64 @@ import threading
 VIDEO_EXT = {".mp4", ".m4v", ".webm", ".mkv", ".mov"}
 AUDIO_EXT = {".mp3", ".m4a", ".ogg", ".opus", ".wav", ".flac", ".aac"}
 
-# Disc ids at the start of a file name, e.g. "SC8001-01 - Artist - Title"
-DISC_ID_RE = re.compile(r"^[A-Z]{0,5}[\s_-]?\d{3,}[\w-]*$")
+# Disc codes in file names, e.g. "SC8001-01 - Artist - Title" or "Artist - Title - CB30001-05"
+DISC_ID_RE = re.compile(r"^[A-Z]{1,6}[\s_-]?\d{2,}[A-Z]?(?:[\s_-]?\d{1,3})?$")
+LEAD_ID_RE = re.compile(r"^([A-Z]{1,6}[_-]?\d{2,}[A-Z]?(?:[_-]\d{1,3})?)\s+(.+)$")
+
+# Well-known karaoke brands by disc-code prefix. More can be added in Settings → "Karaoke brand codes".
+BRANDS = {
+    "SC": "Sound Choice",
+    "CB": "Chartbuster",
+    "SF": "Sunfly",
+    "PHM": "Pop Hits Monthly",
+    "THM": "Top Hits Monthly",
+}
 
 
 def song_id_for(path):
     return hashlib.sha1(os.path.normcase(os.path.abspath(path)).encode("utf-8")).hexdigest()[:12]
 
 
-def parse_name(base):
-    """'Artist - Title' -> (artist, title). Drops a leading disc id."""
+def parse_filename(base):
+    """'SC8001-01 - Artist - Title' -> (artist, title, disc code or None)."""
     parts = [p.strip() for p in re.split(r"\s+-\s+|_-_", base) if p.strip()]
+    disc = None
     if len(parts) >= 3 and DISC_ID_RE.match(parts[0]):
-        parts = parts[1:]
+        disc = parts.pop(0)
+    elif len(parts) >= 3 and DISC_ID_RE.match(parts[-1]):
+        disc = parts.pop()
+    elif parts:
+        m = LEAD_ID_RE.match(parts[0])                 # "SC8001-01 Artist - Title"
+        if m and len(parts) >= 2:
+            disc, parts[0] = m.group(1), m.group(2).strip()
     if len(parts) >= 2:
-        return parts[0], " - ".join(parts[1:])
-    return "", base.strip()
+        return parts[0], " - ".join(parts[1:]), disc
+    return "", (parts[0] if parts else base.strip()), disc
+
+
+def parse_name(base):
+    """'Artist - Title' -> (artist, title), without the disc code."""
+    artist, title, _disc = parse_filename(base)
+    return artist, title
+
+
+def parse_brand_codes(text):
+    """Settings text like 'SGB = Sing Hits' (one per line) -> {"SGB": "Sing Hits"}."""
+    out = {}
+    for line in (text or "").splitlines():
+        if "=" in line:
+            code, name = line.split("=", 1)
+            code, name = code.strip().upper(), name.strip()
+            if re.fullmatch(r"[A-Z]{1,6}", code) and name:
+                out[code] = name
+    return out
+
+
+def version_label(disc, brands):
+    """'SC8001-01' -> 'Sound Choice · SC8001-01'; unknown brands show just the code."""
+    m = re.match(r"[A-Z]+", disc or "")
+    brand = brands.get(m.group(0)) if m else None
+    return f"{brand} · {disc}" if brand else disc
 
 
 def _norm(text):
@@ -39,8 +81,9 @@ def _norm(text):
 
 
 class Library:
-    def __init__(self, folders_fn):
+    def __init__(self, folders_fn, brands_fn=lambda: ""):
         self.folders_fn = folders_fn  # returns the list of folders to scan
+        self.brands_fn = brands_fn    # returns the extra brand codes from Settings
         self.songs = {}
         self.lock = threading.Lock()
         self.scanning = False
@@ -49,6 +92,8 @@ class Library:
     def scan(self):
         self.scanning = True
         found = {}
+        brands = dict(BRANDS)
+        brands.update(parse_brand_codes(self.brands_fn()))
         try:
             for folder in self.folders_fn():
                 if not folder or not os.path.isdir(folder):
@@ -88,7 +133,13 @@ class Library:
                                 song["meta_path"] = meta
                         if song is None:
                             continue
-                        artist, title = parse_name(base)
+                        artist, title, disc = parse_filename(base)
+                        if disc:
+                            version = version_label(disc, brands)
+                        elif os.path.normcase(root) != os.path.normcase(folder):
+                            version = os.path.basename(root)       # e.g. a "Sunfly Vol 12" folder
+                        else:
+                            version = ""
                         meta_path = song.get("meta_path")
                         if meta_path:
                             try:
@@ -97,11 +148,13 @@ class Library:
                                 artist = meta.get("artist", artist) or artist
                                 title = meta.get("title", title) or title
                                 song["created"] = True
+                                version = "Made with Create Track"
                             except Exception:
                                 pass
                         sid = song_id_for(path)
-                        song.update({"id": sid, "artist": artist, "title": title,
-                                     "search": _norm(f"{artist} {title}")})
+                        song.update({"id": sid, "artist": artist, "title": title, "version": version,
+                                     "file": os.path.basename(path),
+                                     "search": _norm(f"{artist} {title} {version}")})
                         found[sid] = song
         finally:
             with self.lock:
@@ -122,6 +175,7 @@ class Library:
     def public(song):
         return {
             "id": song["id"], "kind": song["kind"], "artist": song["artist"], "title": song["title"],
+            "version": song.get("version", ""), "file": song.get("file", ""),
             "has_lyrics": bool(song.get("lyrics")) or song["kind"] in ("video", "cdg"),
             "has_vocals": bool(song.get("vocals")), "created": bool(song.get("created")),
             "lyrics_kind": ("synced" if (song.get("lyrics") or "").lower().endswith(".lrc")

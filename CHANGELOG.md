@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0
+- Song versions: library songs now show which version they are (e.g. "Sound Choice · SC8001-01", "Chartbuster · CB30001-05"), taken from the disc code in the file name, or the folder name when there's no code. Shown in search results (host and phones), singer queues, Up next and Now playing; searching by brand works too. Name unknown codes in Settings → Karaoke brand codes.
+- Singer queues in the Rotation panel are easier to read: title and version on two lines, with the buttons appearing when you hover.
+
 ## 1.5.1
 - The TV now lists the next few singers in the corner while a song plays: small and faint, brightening for a few seconds when the line-up changes. Choose how many (or 0 to hide it) in Settings → "Next singers shown on the TV during a song". Default: 3.
 

@@ -71,7 +71,8 @@ class KaraokeApp:
         self.yt_unknown = set()      # tests that couldn't finish (e.g. no internet); not blocked, just unverified
         self.yt_queue = []           # videos waiting to be test-played by the TV window
         self.yt_testing = None       # (video id, when the test started)
-        self.library = Library(lambda: [self.library_dir] + [f for f in self.config["library_folders"] if f])
+        self.library = Library(lambda: [self.library_dir] + [f for f in self.config["library_folders"] if f],
+                               lambda: self.config["brand_codes"])
         self.state = State(os.path.join(self.data_dir, "state.json"))
         self.loop = None
         self.clients = {}            # websocket -> {"role": host|display|guest, "token": str}
@@ -278,7 +279,7 @@ class KaraokeApp:
         if not s:
             raise Problem("That song isn't in the library any more.")
         return {"source": "library", "song_id": s["id"], "kind": s["kind"],
-                "title": s["title"], "artist": s["artist"]}
+                "title": s["title"], "artist": s["artist"], "version": s.get("version", "")}
 
     # ------------------------------------------------------------------ state for clients
     def now_payload(self, with_media):
@@ -288,6 +289,7 @@ class KaraokeApp:
         item = n["item"]
         p = {"perf_id": n["perf_id"], "singer": n["singer"], "singer_id": n["singer_id"],
              "title": item.get("title"), "artist": item.get("artist"), "source": item.get("source"),
+             "version": item.get("version", ""),
              "kind": item.get("kind"), "key": n["key"], "vocal": n["vocal"], "offset_ms": n["offset_ms"]}
         if with_media:
             p["media"] = self.media_for(item)
@@ -306,6 +308,7 @@ class KaraokeApp:
                 "now": self.now_payload(True),
                 "upcoming": [{"singer": u["singer"], "singer_id": u["singer_id"], "title": u["item"].get("title"),
                               "artist": u["item"].get("artist"), "uid": u["item"]["uid"],
+                              "version": u["item"].get("version", ""),
                               "source": u["item"].get("source"), "yt": self.yt_state(u["item"])} for u in up],
                 "singers": [{"id": s["id"], "name": s["name"],
                              "queue": [dict(it, yt=self.yt_state(it)) for it in s["queue"]]} for s in st.singers],
@@ -1069,7 +1072,8 @@ class KaraokeApp:
             if "spotify_in_app" in clean and not clean["spotify_in_app"]:
                 self.spotify.sdk_device_id = None
                 self.sdk = {"state": "off", "message": ""}
-            folders_changed = "library_folders" in clean and clean["library_folders"] != self.config["library_folders"]
+            folders_changed = (("library_folders" in clean and clean["library_folders"] != self.config["library_folders"])
+                               or ("brand_codes" in clean and clean["brand_codes"] != self.config["brand_codes"]))
             self.config.update(clean)
             if folders_changed:
                 await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
