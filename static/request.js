@@ -50,7 +50,36 @@ showName(!name);
 $$('.g-tabs button').forEach(b => b.addEventListener('click', () => {
   $$('.g-tabs button').forEach(x => x.classList.toggle('active', x === b));
   $$('.g-pane').forEach(p => p.classList.toggle('active', p.id === `pane-${b.dataset.tab}`));
+  if (b.dataset.tab === 'history') loadHistory();
 }));
+
+// ---------------- history: every song you've sung here, across nights
+let historyItems = [];
+const fmtDay = t => new Date(t * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: new Date(t * 1000).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+async function loadHistory() {
+  const box = $('#history');
+  if (!name) { box.innerHTML = '<li class="dim">Enter your name first.</li>'; return; }
+  box.innerHTML = '<li class="dim">Loading…</li>';
+  try {
+    historyItems = (await getJSON(`/api/history?name=${encodeURIComponent(name)}`)).songs;
+    box.innerHTML = historyItems.length ? historyItems.map((h, i) => `<li data-i="${i}" style="${h.again ? 'opacity:.6' : ''}">
+        <span class="grow" style="min-width:0">
+          <b>${esc(h.title)}</b><br>
+          <span class="muted small">${esc(h.artist || '')}${h.version ? ` <span class="ver">${esc(h.version)}</span>` : ''}</span><br>
+          <span class="dim small">${fmtDay(h.at)}${h.key ? ` · key ${h.key > 0 ? '+' : ''}${h.key}` : ''}</span>
+        </span>
+        ${h.available ? '<button class="primary g-add" data-act="again">+ Again</button>' : '<span class="dim small">not available</span>'}
+      </li>`).join('')
+      : `<li class="dim">No songs yet under “${esc(name)}”. After you sing, they'll show up here, even on future nights (use the same name).</li>`;
+  } catch (e) { box.innerHTML = `<li class="dim">${esc(e.message)}</li>`; }
+}
+$('#history').addEventListener('click', e => {
+  const li = e.target.closest('li[data-i]'); const b = e.target.closest('[data-act=again]');
+  if (!li || !b) return;
+  const h = historyItems[+li.dataset.i];
+  const song = h.source === 'youtube' ? { source: 'youtube', yt_id: h.yt_id, title: h.title, channel: h.artist } : { source: 'library', song_id: h.song_id };
+  request(song, h.title, b);
+});
 
 function render() {
   const n = S.now;

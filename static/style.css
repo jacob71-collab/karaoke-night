@@ -244,7 +244,7 @@ body.guest { min-height: 100%; }
 .g-now .lbl { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .g-card { margin: 0 16px 12px; padding: 16px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); }
 .g-tabs { display: flex; margin: 0 16px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px; gap: 4px; }
-.g-tabs button { flex: 1; border: 0; background: transparent; padding: 10px; border-radius: 9px; color: var(--muted); }
+.g-tabs button { flex: 1; border: 0; background: transparent; padding: 10px 4px; border-radius: 9px; color: var(--muted); font-size: 14px; }
 .g-tabs button.active { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; font-weight: 600; }
 @media (hover: none) { button:hover { background: var(--panel2); border-color: var(--line); } .g-tabs button:hover:not(.active) { background: transparent; } }
 .g-pane { display: none; }

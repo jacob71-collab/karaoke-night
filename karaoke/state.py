@@ -26,6 +26,7 @@ class State:
         self.status = "idle"     # idle | playing | between
         self.history = []
         self.requests = []       # guest requests waiting for the host's OK
+        self.on_sung = None      # callback(now) when a performance ends (for singer history)
         self._load()
 
     # ---------- persistence ----------
@@ -286,6 +287,11 @@ class State:
             self.save()
 
     def _archive(self):
+        if self.now and self.on_sung:
+            try:
+                self.on_sung(dict(self.now))
+            except Exception as e:
+                print(f"[history] {e}")
         if self.now:
             self.history.append({"singer": self.now["singer"], "title": self.now["item"].get("title"),
                                  "artist": self.now["item"].get("artist"), "at": self.now["started_at"]})

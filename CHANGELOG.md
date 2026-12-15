@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0
+- Music between singers from your own files: put music in the new filler-music folder (or pick a folder) and choose "My music files" in Settings. It plays shuffled from the TV window, fading out for each singer and back in afterwards, with pause/play/next in the host window.
+- Background picture: choose your own picture for the between-songs screen in Settings, with a darkening slider.
+- Message ticker: 📣 Messages in the host window. Scrolling messages between songs (optionally a quiet pass during songs), plus "Announce now" for one-off messages.
+- Singer history: songs each singer has sung are remembered across nights with their key. Phones get a 🕘 History tab with "+ Again", and the app sets the remembered key automatically.
+- Fixed: quick double-clicks on Key + / − only counted once.
+
 ## 1.6.0
 - Song versions: library songs now show which version they are (e.g. "Sound Choice · SC8001-01", "Chartbuster · CB30001-05"), taken from the disc code in the file name, or the folder name when there's no code. Shown in search results (host and phones), singer queues, Up next and Now playing; searching by brand works too. Name unknown codes in Settings → Karaoke brand codes.
 - Singer queues in the Rotation panel are easier to read: title and version on two lines, with the buttons appearing when you hover.

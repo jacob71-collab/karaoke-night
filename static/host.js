@@ -8,6 +8,7 @@ let pickTarget = null;      // song waiting for a singer in the picker
 let volume = store.get('kn_volume', 1);
 let paths = {};
 let stateReceived = Date.now();
+let keyLocal = { perf: null, value: 0 };
 
 const conn = connect('host', onMessage);
 
@@ -305,8 +306,15 @@ function buildNow() {
   $('#cRestart').addEventListener('click', () => conn.action('restart'));
   $('#cRequeue').addEventListener('click', () => conn.action('requeue'));
   $('#cSkip').addEventListener('click', () => conn.action('stop'));
-  $('#kDown').addEventListener('click', () => conn.action('set_key', { value: (S.now?.key || 0) - 1 }));
-  $('#kUp').addEventListener('click', () => conn.action('set_key', { value: (S.now?.key || 0) + 1 }));
+  // Count every click, even quick ones before the app has answered.
+  const stepKey = d => {
+    if (keyLocal.perf !== S.now?.perf_id) keyLocal = { perf: S.now?.perf_id, value: S.now?.key || 0 };
+    keyLocal.value = Math.max(-6, Math.min(6, keyLocal.value + d));
+    $('#kVal').textContent = keyLocal.value > 0 ? `+${keyLocal.value}` : `${keyLocal.value}`;
+    conn.action('set_key', { value: keyLocal.value });
+  };
+  $('#kDown').addEventListener('click', () => stepKey(-1));
+  $('#kUp').addEventListener('click', () => stepKey(1));
   $('#prog').addEventListener('click', e => {
     if (!player.duration) return;
     const r = e.currentTarget.getBoundingClientRect();
@@ -358,7 +366,8 @@ function throttle(fn, ms) {
 function renderBreak() {
   const sp = S.spotify || {};
   const box = $('#breakBar');
-  if (!sp.connected) { box.innerHTML = ''; return; }
+  if (S.break_source === 'files') { renderFillerBar(box); return; }
+  if (S.break_source === 'off' || !sp.connected) { box.innerHTML = ''; return; }
   const singing = !!S.now;
   const label = sp.track ? `<span class="t">${esc(sp.track)}</span> <span class="dim">· ${esc(sp.artist)}</span>` : '<span class="dim">Nothing playing</span>';
   const status = !sp.enabled ? 'Break music is off'
@@ -376,7 +385,27 @@ function renderBreak() {
     <button class="icon" data-b="next" title="Next track">⏭</button>
   </div>`;
 }
+function renderFillerBar(box) {
+  const f = S.filler || {}, sp = S.spotify || {};
+  const singing = !!S.now;
+  const status = !f.count ? 'No music files yet: put some in the filler-music folder (see ⚙ Settings)'
+    : !sp.enabled ? 'Break music is off'
+    : singing ? 'Paused while someone sings'
+    : f.state === 'playing' ? `Playing between singers · ${f.count} tracks` : 'Paused';
+  box.innerHTML = `<div class="break-bar">
+    <span class="eq">🎶</span>
+    <div class="grow" style="min-width:0">
+      <div class="ellipsis">${f.title ? `<span class="t">${esc(f.title)}</span>` : '<span class="dim">Your music files</span>'}</div>
+      <div class="small muted">${esc(status)}</div>
+    </div>
+    <label class="approve-toggle" style="margin:0" title="Play your music files between singers"><input type="checkbox" id="breakOn" ${sp.enabled ? 'checked' : ''}> Auto</label>
+    ${f.state === 'playing' && !singing ? '<button class="icon" data-f="pause" title="Pause">❚❚</button>' : `<button class="icon" data-f="play" title="Play" ${singing || !f.count ? 'disabled' : ''}>▶</button>`}
+    <button class="icon" data-f="next" title="Next track" ${singing || !f.count ? 'disabled' : ''}>⏭</button>
+  </div>`;
+}
 $('#breakBar').addEventListener('click', e => {
+  const f = e.target.closest('[data-f]');
+  if (f) { conn.action('filler_cmd', { value: f.dataset.f }); return; }
   const b = e.target.closest('[data-b]'); if (!b) return;
   conn.action({ play: 'break_play', pause: 'break_pause', next: 'break_next' }[b.dataset.b]);
 });
@@ -658,6 +687,13 @@ async function loadSettings() {
   $('#sVersion').textContent = S?.update?.current || '';
   renderRemote();
   $('#sAutoUpd').checked = !!s.auto_check_updates;
+  $('#sBreakSource').value = s.break_source || 'spotify';
+  $('#sFillerFolder').value = s.filler_folder || '';
+  $('#sFillerVol').value = s.filler_volume ?? 60;
+  $('#pFiller').textContent = paths.filler || '';
+  $('#fillerCount').textContent = `${S?.filler?.count ?? 0} tracks found`;
+  $('#sBgDim').value = s.bg_dim ?? 45;
+  renderBgPreview(s.bg_image);
   $('#sSpClient').value = s.spotify_client_id || '';
   $('#sSpEnabled').checked = !!s.spotify_enabled;
   $('#sSpInApp').checked = !!s.spotify_in_app;
@@ -685,6 +721,9 @@ $('#sSave').addEventListener('click', async () => {
       auto_import_mode: $('#sAutoMode').value, library_folders: $('#sFolders').value.split('\n'), brand_codes: $('#sBrands').value,
       remote_display: $('#sRemote').checked, use_directml: $('#sDml').checked,
       ...spotifyFields(), auto_check_updates: $('#sAutoUpd').checked,
+      break_source: $('#sBreakSource').value, filler_folder: $('#sFillerFolder').value.trim(),
+      filler_volume: Math.max(0, Math.min(100, Math.round(+$('#sFillerVol').value || 0))),
+      bg_dim: Math.max(0, Math.min(90, Math.round(+$('#sBgDim').value || 0))),
     });
     if (r.spotify_warning) toast(r.spotify_warning, 'error', 9000);
     if (r.missing_folders?.length) toast(`These folders don't exist: ${r.missing_folders.join(', ')}`, 'error');
@@ -756,6 +795,50 @@ $('#spDisconnect').addEventListener('click', async () => {
 }
 
 $('#sCheckUpd').addEventListener('click', () => conn.action('check_updates'));
+
+// ---------------------------------------------------------------- background picture
+function renderBgPreview(name) {
+  $('#bgPreview').innerHTML = name
+    ? `<img src="/background-image?t=${Date.now()}" alt="" style="width:160px;height:90px;object-fit:cover;border-radius:8px;border:1px solid var(--line)">`
+    : '<span class="dim small">No picture: the TV uses its normal colorful background.</span>';
+  $('#bgRemove').hidden = !name;
+}
+$('#bgChoose').addEventListener('click', () => $('#bgFile').click());
+$('#bgFile').addEventListener('change', async () => {
+  const f = $('#bgFile').files[0]; if (!f) return;
+  const fd = new FormData(); fd.append('file', f, f.name);
+  try {
+    await getJSON('/api/background', { method: 'POST', body: fd });
+    renderBgPreview(f.name); toast('Background picture set. It shows on the TV between songs.');
+  } catch (e) { toast(e.message, 'error'); }
+  $('#bgFile').value = '';
+});
+$('#bgRemove').addEventListener('click', async () => {
+  await postJSON('/api/background/remove', {}); renderBgPreview(''); toast('Background picture removed.');
+});
+$('#sBgDim').addEventListener('change', () => postJSON('/api/settings', { bg_dim: Math.max(0, Math.min(90, Math.round(+$('#sBgDim').value || 0))) }).catch(() => {}));
+
+// ---------------------------------------------------------------- message ticker
+$('#btnMsg').addEventListener('click', async () => {
+  const { settings: s } = await getJSON('/api/settings');
+  $('#mLines').value = (s.ticker_messages || []).join('\n');
+  $('#mBetween').checked = !!s.ticker_enabled;
+  $('#mDuring').checked = !!s.ticker_during_songs;
+  $('#mNow').value = '';
+  $('#msgDlg').showModal();
+});
+$('#mSave').addEventListener('click', async () => {
+  try {
+    await postJSON('/api/settings', { ticker_messages: $('#mLines').value.split('\n').map(x => x.trim()).filter(Boolean),
+      ticker_enabled: $('#mBetween').checked, ticker_during_songs: $('#mDuring').checked });
+    toast('Messages saved.'); $('#msgDlg').close();
+  } catch (e) { toast(e.message, 'error'); }
+});
+$('#mAnnounceForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const text = $('#mNow').value.trim(); if (!text) return;
+  conn.action('announce', { text }); $('#mNow').value = '';
+});
 $('#sRescan').addEventListener('click', () => { conn.action('rescan'); setTimeout(searchLibrary, 1500); });
 $('#sClear').addEventListener('click', e => confirmClick(e.currentTarget, () => { conn.action('clear_night'); $('#setDlg').close(); toast('New night started.'); }, 'Click again to clear everything'));
 

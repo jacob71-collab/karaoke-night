@@ -88,7 +88,17 @@ Start from the best file you have. A purchased MP3 or a CD rip separates much mo
 
 YouTube videos play through YouTube's official player, so they need internet. Key change doesn't work for them, and some videos can't be played outside youtube.com because their owners don't allow it. The app tells you when that happens.
 
-## 6. Spotify break music
+## 6. Music between singers, pictures and messages
+
+**Music from your own files:** put MP3/M4A/FLAC files in the **`filler-music`** folder (or choose another folder in Settings), then in **⚙ Settings → 🎶 Music between singers** choose **My music files**. They play shuffled from the TV window between singers, fading out before each song and back in afterwards. The 🎶 bar in the host window shows the track and has pause, play and next buttons. (Choose **Spotify** there instead to use the Spotify setup below.)
+
+**Background picture:** **⚙ Settings → 🖼️ Picture behind the "next up" screen → Choose picture…** puts your own picture (bar logo, party photo…) behind the between-songs screen. The slider darkens it so the names stay readable.
+
+**Message ticker:** **📣 Messages** in the host window. Type messages one per line (drink specials, last call, Wi-Fi password, birthdays) and they scroll along the bottom of the TV between songs. Tick **Also show quietly during songs** for one small pass every 4 minutes. **Announce now** sends a one-off message across the TV straight away, even mid-song ("Taxi for Mike is outside").
+
+**Singer history:** every song a singer finishes is remembered across nights, with the key they used. On their phone, the **🕘 History** tab lists what they've sung, with **+ Again** to queue it. When someone sings a song again, the app sets the same key automatically. Singers keep their history by using the same name each time. Songs skipped in the first 15 seconds don't count.
+
+## 6b. Spotify break music
 
 With **Spotify Premium**, whatever you're playing on Spotify keeps going between singers. When you press Start, the music fades out over a few seconds and pauses before the singer's song begins, and it continues (fading back in) when the song ends. Change the fade length (or set 0 for no fade) in Settings. The music plays wherever Spotify plays on this PC, so set Windows' sound output to the TV or speakers.
 

@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from . import online
 from .config import Config, DEFAULTS
 from .creator import INPUT_EXT, MODES, AutoImporter, Creator
-from .library import Library, song_id_for
+from .library import AUDIO_EXT, Library, song_id_for
 from .spotify import Spotify, SpotifyError
 from .state import State
 from .tunnel import Tunnel
@@ -74,6 +74,15 @@ class KaraokeApp:
         self.library = Library(lambda: [self.library_dir] + [f for f in self.config["library_folders"] if f],
                                lambda: self.config["brand_codes"])
         self.state = State(os.path.join(self.data_dir, "state.json"))
+        # Singer history across nights (on phones, and to remember each singer's key for a song)
+        self.history_path = os.path.join(self.data_dir, "history.json")
+        self.singer_history = self._load_json(self.history_path, {})
+        self.state.on_sung = self._record_sung
+        # Filler music from files
+        self.filler_dir = os.path.join(base_dir, "filler-music")
+        os.makedirs(self.filler_dir, exist_ok=True)
+        self.filler_tracks = {}
+        self.filler_info = {"state": "off", "title": ""}
         self.loop = None
         self.clients = {}            # websocket -> {"role": host|display|guest, "token": str}
         self.player = {}             # last status reported by the TV display
@@ -120,6 +129,77 @@ class KaraokeApp:
 
     def lan_url(self):
         return f"http://{lan_ip()}:{self.port}/"
+
+    # ------------------------------------------------------------------ singer history
+    @staticmethod
+    def _hkey(name):
+        return (name or "").strip().casefold()
+
+    def _record_sung(self, now):
+        # A song skipped in its first 15 seconds doesn't count.
+        if self.player.get("perf_id") == now.get("perf_id") and self.player.get("position", 99) < 15:
+            return
+        item = now.get("item") or {}
+        entry = {"title": item.get("title"), "artist": item.get("artist"), "version": item.get("version", ""),
+                 "source": item.get("source"), "song_id": item.get("song_id"), "yt_id": item.get("yt_id"),
+                 "key": now.get("key", 0), "at": time.time()}
+        rec = self.singer_history.setdefault(self._hkey(now.get("singer")), {"name": now.get("singer"), "songs": []})
+        rec["name"] = now.get("singer")
+        rec["songs"].append(entry)
+        rec["songs"] = rec["songs"][-300:]
+        try:
+            tmp = self.history_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.singer_history, f)
+            os.replace(tmp, self.history_path)
+        except OSError as e:
+            print(f"[history] couldn't save: {e}")
+
+    def remembered_key(self, singer, item):
+        """The key this singer last used for this exact song (0 if none)."""
+        rec = self.singer_history.get(self._hkey(singer))
+        if not rec:
+            return 0
+        for e in reversed(rec["songs"]):
+            same = ((item.get("song_id") and e.get("song_id") == item.get("song_id"))
+                    or (item.get("yt_id") and e.get("yt_id") == item.get("yt_id")))
+            if same:
+                return int(e.get("key") or 0)
+        return 0
+
+    def history_for(self, name, limit=100):
+        rec = self.singer_history.get(self._hkey(name))
+        out, seen = [], set()
+        for e in reversed((rec or {}).get("songs", [])):
+            ident = e.get("song_id") or e.get("yt_id") or f"{e.get('artist')}|{e.get('title')}"
+            available = ((e.get("source") == "library" and self.library.get(e.get("song_id")) is not None)
+                         or (e.get("source") == "youtube" and e.get("yt_id") not in self.yt_blocked))
+            out.append({"title": e.get("title"), "artist": e.get("artist"), "version": e.get("version", ""),
+                        "key": e.get("key", 0), "at": e.get("at"), "source": e.get("source"),
+                        "song_id": e.get("song_id"), "yt_id": e.get("yt_id"), "available": available,
+                        "again": ident in seen})
+            seen.add(ident)
+            if len(out) >= limit:
+                break
+        return out
+
+    # ------------------------------------------------------------------ filler music from files
+    def scan_filler(self):
+        found = {}
+        for folder in [self.filler_dir, (self.config["filler_folder"] or "").strip()]:
+            if not folder or not os.path.isdir(folder):
+                continue
+            for root, _d, files in os.walk(folder):
+                for f in files:
+                    if os.path.splitext(f)[1].lower() in AUDIO_EXT:
+                        path = os.path.join(root, f)
+                        found[song_id_for(path)] = {"path": path, "title": os.path.splitext(f)[0]}
+        self.filler_tracks = found
+        return len(found)
+
+    def filler_active(self):
+        return (self.config["break_source"] == "files" and bool(self.config["spotify_enabled"])
+                and bool(self.filler_tracks))
 
     # ------------------------------------------------------------------ YouTube test plays
     def yt_state(self, item):
@@ -319,6 +399,8 @@ class KaraokeApp:
                              for r in st.requests],
                 "approve_requests": bool(self.config["approve_requests"]),
                 "tv_control": self.tv is not None,
+                "break_source": self.config["break_source"],
+                "filler": {"count": len(self.filler_tracks), **self.filler_info},
                 "remote": {"enabled": bool(self.config["remote_guests"]), "code": self.join_code,
                            "lan_url": self.lan_url(), **self.tunnel.info()},
                 "update": {"current": self.version, "latest": self.updater.latest, "installed": self.updater.installed},
@@ -342,6 +424,18 @@ class KaraokeApp:
         if role == "display":
             base["join_code"] = self.join_code if self.guest_url() != self.lan_url() else None
             base["next_count"] = max(0, min(10, int(self.config["tv_next_count"] or 0)))
+            base["filler"] = {"active": self.filler_active(),
+                              "tracks": [{"id": k, "title": v["title"]} for k, v in self.filler_tracks.items()],
+                              "volume": max(0, min(100, int(self.config["filler_volume"] or 0))) / 100,
+                              "fade": float(self.config["spotify_fade_seconds"] or 0)}
+            bg = self.config["bg_image"]
+            bg_path = os.path.join(self.data_dir, bg) if bg else None
+            base["background"] = (f"/background-image?v={int(os.path.getmtime(bg_path))}"
+                                  if bg_path and os.path.exists(bg_path) else None)
+            base["bg_dim"] = max(0, min(90, int(self.config["bg_dim"] or 0))) / 100
+            base["ticker"] = {"messages": [m for m in self.config["ticker_messages"] if m.strip()],
+                              "between": bool(self.config["ticker_enabled"]),
+                              "during": bool(self.config["ticker_during_songs"])}
             base["spotify_sdk"] = bool(self.config["spotify_in_app"]) and self.spotify.can_stream
         base["upcoming"] = [{"singer": u["singer"], "title": u["item"].get("title"),
                              "artist": u["item"].get("artist")} for u in up[:12]]
@@ -453,7 +547,8 @@ class KaraokeApp:
 
     # ------------------------------------------------------------------ Spotify break music
     def sp_ready(self):
-        return bool(self.config["spotify_enabled"]) and self.spotify.connected
+        return (bool(self.config["spotify_enabled"]) and self.spotify.connected
+                and self.config["break_source"] == "spotify")
 
     async def _sp(self, fn, *args):
         try:
@@ -499,7 +594,7 @@ class KaraokeApp:
 
     async def fade_out_music(self, force=False):
         """Fade the break music out and pause it. Returns when it's quiet (or after a time limit)."""
-        if not ((self.config["spotify_enabled"] or force) and self.spotify.connected):
+        if not ((self.sp_ready() or force) and self.spotify.connected):
             return
         self._fade_gen += 1   # stop any fade-in that's still going
         fade = float(self.config["spotify_fade_seconds"] or 0)
@@ -518,11 +613,17 @@ class KaraokeApp:
             try:
                 if self.break_info.get("state") == "playing":
                     await self.fade_out_music()
-                elif self.spotify.connected and self.config["spotify_enabled"]:
+                elif self.sp_ready():
                     asyncio.ensure_future(self.fade_out_music())
             except Exception as e:  # Spotify trouble must never stop a singer from starting
                 print(f"[spotify] fade before song failed: {e!r}")
-            return self.state.start(sid, uid)
+            now = self.state.start(sid, uid)
+            if now:
+                key = self.remembered_key(now["singer"], now["item"])
+                if key:
+                    now["key"] = key
+                    await self.toast(f"Key {key:+d} for {now['singer']}, the same as last time they sang this.")
+            return now
         finally:
             self._starting = False
 
@@ -665,7 +766,7 @@ class KaraokeApp:
                 self.config.update({"spotify_enabled": on})
                 if on and S.status != "playing":
                     self.break_on()
-                elif not on:
+                elif not on and self.config["break_source"] == "spotify":
                     self.break_off(force=True)
             elif a in ("pause", "resume", "restart"):
                 await self.cmd(a)
@@ -693,7 +794,24 @@ class KaraokeApp:
                 self.break_on()
             elif a == "rescan":
                 n = await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
-                await self.toast(f"Library scanned: {n} songs.", ws)
+                f = await asyncio.get_running_loop().run_in_executor(None, self.scan_filler)
+                await self.toast(f"Library scanned: {n} songs, {f} filler tracks.", ws)
+            elif a == "filler_cmd":
+                if msg.get("value") in ("play", "pause", "next"):
+                    await self.cmd("filler", value=msg["value"])
+            elif a == "set_break_source":
+                if msg.get("value") in ("spotify", "files", "off"):
+                    old = self.config["break_source"]
+                    self.config.update({"break_source": msg["value"]})
+                    if old == "spotify" and msg["value"] != "spotify":
+                        self.break_off(force=True)
+                    elif msg["value"] == "spotify" and S.status != "playing":
+                        self.break_on()
+            elif a == "announce":
+                text = str(msg.get("text") or "").strip()[:300]
+                if text:
+                    await self.cmd("announce", value=text)
+                    await self.toast("Announcement sent to the TV.", ws)
             elif a == "dismiss_jobs":
                 self.creator.dismiss_finished()
             elif a == "cancel_auto":
@@ -780,6 +898,10 @@ class KaraokeApp:
         if ev == "yt_check":
             await self.handle_yt_result(msg)
             return
+        if ev == "filler":
+            self.filler_info = {"state": msg.get("state", "off"), "title": msg.get("title", "")}
+            self.notify()
+            return
         now = self.state.now
         current = bool(now) and msg.get("perf_id") == now["perf_id"]
         if ev == "status" and current:
@@ -818,6 +940,7 @@ class KaraokeApp:
         async def lifespan(_app):
             self.loop = asyncio.get_running_loop()
             await self.loop.run_in_executor(None, self.library.scan)
+            await self.loop.run_in_executor(None, self.scan_filler)
             if self.config["remote_guests"]:
                 self.tunnel.start()
             for vid in {it.get("yt_id") for sg in self.state.singers for it in sg["queue"]} | \
@@ -1043,12 +1166,72 @@ class KaraokeApp:
                 return {"available": False}
             return {"available": True, **(await asyncio.get_running_loop().run_in_executor(None, self.tv.screens))}
 
+        @app.get("/filler/{fid}")
+        async def filler_file(request: Request, fid: str):
+            if not (self.is_local(request) or self.config["remote_display"]):
+                return JSONResponse({"error": "forbidden"}, 403)
+            t = self.filler_tracks.get(fid)
+            if not t or not os.path.exists(t["path"]):
+                return JSONResponse({"error": "not found"}, 404)
+            return FileResponse(t["path"])
+
+        @app.get("/background-image")
+        async def background_image(request: Request):
+            if not (self.is_local(request) or self.config["remote_display"]):
+                return JSONResponse({"error": "forbidden"}, 403)
+            bg = self.config["bg_image"]
+            path = os.path.join(self.data_dir, bg) if bg else None
+            if not path or not os.path.exists(path):
+                return JSONResponse({"error": "not found"}, 404)
+            return FileResponse(path, headers={"Cache-Control": "no-cache"})
+
+        @app.post("/api/background")
+        async def set_background(request: Request, file: UploadFile = File(...)):
+            if not self.is_local(request):
+                return JSONResponse({"error": "forbidden"}, 403)
+            ext = os.path.splitext(file.filename or "")[1].lower()
+            if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+                return JSONResponse({"error": "Choose a JPG, PNG, WebP or GIF picture."}, 400)
+            data = await file.read()
+            if len(data) > 30 * 1024 * 1024:
+                return JSONResponse({"error": "That picture is over 30 MB. Choose a smaller one."}, 400)
+            old = self.config["bg_image"]
+            if old:
+                with contextlib.suppress(OSError):
+                    os.remove(os.path.join(self.data_dir, old))
+            name = f"background{ext}"
+            with open(os.path.join(self.data_dir, name), "wb") as f:
+                f.write(data)
+            self.config.update({"bg_image": name})
+            self.notify()
+            return {"ok": True}
+
+        @app.post("/api/background/remove")
+        async def remove_background(request: Request):
+            if not self.is_local(request):
+                return JSONResponse({"error": "forbidden"}, 403)
+            old = self.config["bg_image"]
+            if old:
+                with contextlib.suppress(OSError):
+                    os.remove(os.path.join(self.data_dir, old))
+            self.config.update({"bg_image": ""})
+            self.notify()
+            return {"ok": True}
+
+        @app.get("/api/history")
+        async def singer_history(request: Request, name: str = ""):
+            if not self.code_ok(request):
+                return need_code()
+            if not name.strip():
+                return {"songs": []}
+            return {"songs": self.history_for(name)}
+
         @app.get("/api/settings")
         async def get_settings(request: Request):
             if not self.is_local(request):
                 return JSONResponse({"error": "forbidden"}, 403)
             return {"settings": self.config.data, "modes": {k: v[1] for k, v in MODES.items()},
-                    "paths": {"library": self.library_dir, "auto_import": self.importer.folder,
+                    "paths": {"library": self.library_dir, "auto_import": self.importer.folder, "filler": self.filler_dir,
                               "created": self.creator.out_dir}}
 
         @app.post("/api/settings")
@@ -1077,6 +1260,8 @@ class KaraokeApp:
             self.config.update(clean)
             if folders_changed:
                 await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
+            if "filler_folder" in clean:
+                await asyncio.get_running_loop().run_in_executor(None, self.scan_filler)
             self.notify()
             missing = [f for f in self.config["library_folders"] if not os.path.isdir(f)]
             return {"ok": True, "missing_folders": missing}
@@ -1149,6 +1334,7 @@ class KaraokeApp:
         public.add_api_route("/api/youtube/info", yt_info, methods=["GET"])
         public.add_api_route("/api/request", guest_request, methods=["POST"])
         public.add_api_route("/api/request/remove", guest_remove, methods=["POST"])
+        public.add_api_route("/api/history", singer_history, methods=["GET"])
         public.add_api_websocket_route("/ws", ws_endpoint)
         self.public_api = public
         return app

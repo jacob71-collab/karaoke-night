@@ -1,0 +1,2 @@
+Put music here (MP3, M4A, FLAC, WAV, OGG) to play between singers.
+Choose "My music files" for break music in Karaoke Night's Settings.

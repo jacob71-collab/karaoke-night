@@ -10,3 +10,5 @@ library/Created/*
 !library/Created/.keep
 auto-import/*
 !auto-import/DROP-SONGS-HERE.txt
+filler-music/*
+!filler-music/PUT-MUSIC-HERE.txt

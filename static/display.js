@@ -83,6 +83,8 @@ const conn = connect('display', msg => {
 
 function sync() {
   sdkSync(!!S.spotify_sdk);
+  fillerSync();
+  tickerSync();
   const n = S.now;
   if (n && n.media && (!cur || cur.perf_id !== n.perf_id)) start(n);
   else if (!n && cur) stopAll();
@@ -117,6 +119,9 @@ async function start(n) {
   offsetMs = n.offset_ms || 0;
   const m = n.media;
   mode = m.kind;
+  renderOverlays();
+  await fillerStopForSong();               // filler music fades out before the singer's song begins
+  if (cur !== token) return;
   titleCard(n);
   await engine.init();
   if (cur !== token) return;
@@ -222,6 +227,8 @@ function command(msg) {
     case 'vocal': engine.setVocal(v); if (cur) cur.vocal = v; break;
     case 'offset': offsetMs = v; break;
     case 'volume': engine.setVolume(v); if (yt && ytReady) yt.setVolume(Math.round(v * 100)); break;
+    case 'filler': fillerCommand(v); break;
+    case 'announce': announce(v); break;
   }
 }
 
@@ -379,8 +386,108 @@ function startSdk() {
   document.head.appendChild(s);
 }
 
+// ------------------------------------------------------------------ filler music from your own files
+const filler = new Audio();
+filler.preload = 'auto';
+let fillerOrder = [], fillerManual = false, fillerBlocked = false, fillerBusy = false, fillerTitle = '';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function fillerReport(state) { conn.send({ type: 'player', event: 'filler', state, title: fillerTitle }); }
+function fillerTarget() { return S?.filler?.volume ?? 0.6; }
+async function fillerFade(to, ms) {
+  const from = filler.volume, steps = Math.max(1, Math.round(ms / 50));
+  for (let i = 1; i <= steps; i++) { filler.volume = Math.max(0, Math.min(1, from + (to - from) * (i / steps))); await sleep(ms / steps); }
+}
+function fillerNext() {
+  const tracks = S?.filler?.tracks || [];
+  if (!tracks.length) return null;
+  if (!fillerOrder.length) fillerOrder = tracks.map(t => t.id).sort(() => Math.random() - 0.5);
+  const id = fillerOrder.shift();
+  return tracks.find(t => t.id === id) || tracks[0];
+}
+async function fillerStart(newTrack = false) {
+  if (fillerBusy) return;
+  fillerBusy = true;
+  try {
+    if (newTrack || !filler.getAttribute('src') || filler.ended) {
+      const t = fillerNext(); if (!t) return;
+      filler.src = `/filler/${t.id}`; fillerTitle = t.title;
+    }
+    filler.volume = 0;
+    try { await filler.play(); }
+    catch (e) { if (e.name === 'NotAllowedError') { fillerBlocked = true; $('#clickOverlay').hidden = false; } return; }
+    fillerReport('playing');
+    await fillerFade(fillerTarget(), Math.max(300, (S?.filler?.fade ?? 3) * 1000));
+  } finally { fillerBusy = false; }
+}
+async function fillerStopForSong() {
+  fillerManual = false;
+  if (!filler.paused) {
+    await fillerFade(0, Math.max(300, (S?.filler?.fade ?? 3) * 1000));
+    filler.pause();
+    fillerReport('paused');
+  }
+}
+function fillerSync() {
+  const f = S.filler || {};
+  if (f.active && !cur && !fillerManual && filler.paused && !fillerBusy && (f.tracks || []).length) fillerStart();
+  else if (!f.active && !filler.paused) fillerFade(0, 800).then(() => { filler.pause(); fillerReport('off'); });
+  else if (f.active && !filler.paused && !fillerBusy) filler.volume = fillerTarget();
+}
+filler.addEventListener('ended', () => { if (S?.filler?.active && !cur) fillerStart(true); });
+filler.addEventListener('error', () => { if (S?.filler?.active && !cur) setTimeout(() => fillerStart(true), 1000); });
+async function fillerCommand(v) {
+  if (v === 'pause') { fillerManual = true; await fillerFade(0, 600); filler.pause(); fillerReport('paused'); }
+  else if (v === 'play' && !cur) { fillerManual = false; fillerStart(); }
+  else if (v === 'next' && !cur) { fillerManual = false; if (!filler.paused) await fillerFade(0, 400); filler.pause(); fillerStart(true); }
+}
+
+// ------------------------------------------------------------------ message ticker & announcements
+const tickerEl = $('#ticker'), tickerText = $('#tickerText');
+let tickerAnim = null, tickerMode = null, duringTimer = null;
+function tickerMessages() { return (S?.ticker?.messages || []).filter(Boolean); }
+function runTicker(text, mode) {
+  // one pass from right to left; resolves when it's done (or cancelled)
+  tickerAnim?.cancel();
+  tickerMode = mode;
+  tickerEl.className = mode;
+  tickerEl.hidden = false;
+  tickerText.textContent = text;
+  const W = window.innerWidth, w = tickerText.scrollWidth;
+  const speed = W / (mode === 'during' ? 14 : 11);      // pixels per second, slow enough to read
+  tickerAnim = tickerText.animate([{ transform: `translateX(${W}px)` }, { transform: `translateX(${-w - 40}px)` }],
+    { duration: (W + w + 40) / speed * 1000, easing: 'linear' });
+  return tickerAnim.finished.then(() => true, () => false);
+}
+function hideTicker() { tickerAnim?.cancel(); tickerAnim = null; tickerMode = null; tickerEl.hidden = true; }
+async function tickerLoop() {
+  // between songs: keep cycling the messages
+  while (!cur && S?.ticker?.between && tickerMessages().length && tickerMode !== 'announce') {
+    const ok = await runTicker(tickerMessages().join('      ✦      '), 'between');
+    if (!ok) return;
+  }
+  if (tickerMode === 'between') hideTicker();
+}
+function tickerSync() {
+  const t = S.ticker || {};
+  if (tickerMode === 'announce') return;
+  if (!cur && t.between && tickerMessages().length) { if (tickerMode !== 'between') tickerLoop(); }
+  else if (tickerMode === 'between') hideTicker();
+  // during songs: a quiet pass every few minutes
+  if (cur && t.during && tickerMessages().length) {
+    if (!duringTimer) duringTimer = setInterval(() => {
+      if (cur && S?.ticker?.during && !tickerMode) runTicker(tickerMessages().join('      ✦      '), 'during').then(() => { if (tickerMode === 'during') hideTicker(); });
+    }, 4 * 60 * 1000);
+  } else if (duringTimer) { clearInterval(duringTimer); duringTimer = null; if (tickerMode === 'during') hideTicker(); }
+}
+async function announce(text) {
+  // shown right away, bigger, twice, even during a song
+  for (let i = 0; i < 2; i++) { if (!(await runTicker(`📣  ${text}`, 'announce'))) break; }
+  hideTicker();
+  tickerSync();
+}
+
 // ------------------------------------------------------------------ overlays
-function setNeedsClick(v) { needsClick = !!v && !!cur; $('#clickOverlay').hidden = !needsClick; }
+function setNeedsClick(v) { needsClick = !!v && !!cur; $('#clickOverlay').hidden = !(needsClick || fillerBlocked); }
 // (the Spotify player can also show the overlay when the browser blocks its sound)
 $('#clickOverlay').addEventListener('click', async () => {
   await Promise.race([engine.resume(), new Promise(r => setTimeout(r, 800))]).catch(() => {});
@@ -388,6 +495,7 @@ $('#clickOverlay').addEventListener('click', async () => {
   if (el) el.play().catch(() => {});
   if (mode === 'youtube' && yt) yt.playVideo();
   try { sdk.player?.activateElement(); } catch {}
+  if (fillerBlocked) { fillerBlocked = false; fillerStart(); }
   setNeedsClick(false);
 });
 
@@ -408,10 +516,19 @@ function flash(text) {
 }
 
 let lastQrUrl = '';
+let lastBg = null;
 function renderOverlays() {
   const up = S.upcoming || [];
   // between songs
   $('#inter').hidden = !!cur;
+  const bgKey = `${S.background}|${S.bg_dim}`;
+  if (bgKey !== lastBg) {
+    lastBg = bgKey;
+    const inter = $('#inter');
+    inter.classList.toggle('has-bg', !!S.background);
+    inter.style.backgroundImage = S.background
+      ? `linear-gradient(rgba(5,3,12,${S.bg_dim}), rgba(5,3,12,${S.bg_dim})), url("${S.background}")` : '';
+  }
   if (!cur) {
     const nx = up[0];
     const left = S.auto_at ? Math.max(0, Math.ceil(S.auto_at - S.server_time - (Date.now() - stateAt) / 1000)) : null;

@@ -18,7 +18,7 @@ BRANCH = "main"
 RAW = os.environ.get("KN_UPDATE_RAW", "https://raw.githubusercontent.com")      # override only for testing
 ZIP = os.environ.get("KN_UPDATE_ZIP", "https://codeload.github.com")
 API = os.environ.get("KN_UPDATE_API", "https://api.github.com")
-KEEP = {"data", "library", "auto-import", ".venv", ".git",      # never replaced or removed
+KEEP = {"data", "library", "auto-import", "filler-music", ".venv", ".git",   # never replaced or removed
         "start.bat", "start.sh"}                                # (Windows can't safely replace a running .bat)
 APP_DIRS = ("karaoke", "static")                                # files no longer in the new version are removed here
 RESTART_EXIT_CODE = 3                                           # start.bat / start.sh restart the app on this code

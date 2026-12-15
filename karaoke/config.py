@@ -31,6 +31,17 @@ DEFAULTS = {
     "auto_import_mode": "karaoke",
     # Use DirectML for AMD / Intel / NVIDIA GPUs on Windows (needs: pip install "audio-separator[dml]").
     "use_directml": False,
+    # Music between singers: "spotify", "files" (the filler-music folder) or "off"
+    "break_source": "spotify",
+    "filler_folder": "",           # another folder of filler music (the built-in "filler-music" folder is always used)
+    "filler_volume": 60,           # % for filler music from files
+    # Picture behind the "next up" screen between songs, and how much to darken it (%)
+    "bg_image": "",
+    "bg_dim": 45,
+    # Message ticker on the TV
+    "ticker_messages": [],
+    "ticker_enabled": True,        # scrolls between songs
+    "ticker_during_songs": False,  # also runs quietly during songs, every few minutes
     # Spotify break music (needs Spotify Premium and your own free Spotify developer app).
     "spotify_client_id": "",
     "spotify_playlist": "",        # no longer used (break music continues whatever Spotify is playing)

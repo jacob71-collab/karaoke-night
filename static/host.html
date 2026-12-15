@@ -17,6 +17,7 @@
     <span class="pill" id="pillRemote" hidden><span class="dot"></span><span>Public link</span></span>
   </div>
   <button id="btnUpdate" class="primary" hidden></button>
+  <button id="btnMsg">📣 Messages</button>
   <button id="btnTv">📺 TV screen</button>
   <button id="btnQr">📱 Guest sign-up</button>
   <button id="btnSettings">⚙ Settings</button>
@@ -145,6 +146,20 @@
   </form>
 </dialog>
 
+<!-- Message ticker -->
+<dialog id="msgDlg">
+  <div class="dlg-head"><h2>📣 Messages on the TV</h2><button class="ghost icon" data-close>✕</button></div>
+  <div class="dlg-body">
+    <form id="mAnnounceForm" class="field"><label>Announce now (scrolls across the TV twice, even during a song)</label>
+      <div class="row"><input type="text" id="mNow" maxlength="300" placeholder="Taxi for Mike is outside 🚕" autocomplete="off"><button class="primary">Announce</button></div></form>
+    <div class="field"><label>Ticker messages (one per line; they scroll along the bottom of the TV)</label>
+      <textarea id="mLines" rows="6" placeholder="🍹 $5 margaritas until 11&#10;Last call for song requests at 1:30&#10;Happy birthday Sarah! 🎂"></textarea></div>
+    <label class="check"><input type="checkbox" id="mBetween"> Show between songs</label>
+    <label class="check"><input type="checkbox" id="mDuring"> Also show quietly during songs (one small pass every 4 minutes)</label>
+  </div>
+  <div class="dlg-foot"><button data-close>Cancel</button><button class="primary" id="mSave">Save</button></div>
+</dialog>
+
 <!-- TV screen -->
 <dialog id="tvDlg">
   <div class="dlg-head"><h2>Where should the lyrics show?</h2><button class="ghost icon" data-close>✕</button></div>
@@ -201,6 +216,28 @@
         only the guest page is reachable through it, never these controls.</span></label>
       <div id="rmInfo" class="help"></div>
       <div class="row"><span class="small muted grow">Join code (shown on the TV; guests need it once): <b id="rmCode" style="font-size:16px;letter-spacing:.15em"></b></span><button id="rmNewCode">New code</button></div>
+    </div>
+    <div class="sp-box" style="border-color:#4a3d78;background:rgba(124,92,255,.05)">
+      <b>🎶 Music between singers</b>
+      <div class="field"><label>Play</label>
+        <select id="sBreakSource">
+          <option value="spotify">Spotify (whatever you're playing, set up below)</option>
+          <option value="files">My music files (the filler-music folder)</option>
+          <option value="off">Nothing</option>
+        </select></div>
+      <div class="help">Music files: put MP3/M4A/FLAC files in <code class="path" id="pFiller"></code> (<span id="fillerCount"></span>).
+        They play shuffled on the TV window, fading out for each singer and back in afterwards.</div>
+      <div class="row">
+        <div class="field grow"><label>Another folder of music (optional)</label><input type="text" id="sFillerFolder" placeholder="D:\Music\Party"></div>
+        <div class="field" style="width:150px"><label>Volume (%)</label><input type="number" id="sFillerVol" min="0" max="100"></div>
+      </div>
+    </div>
+    <div class="sp-box" style="border-color:#4a3d78;background:rgba(124,92,255,.05)">
+      <b>🖼️ Picture behind the "next up" screen</b>
+      <div class="row"><span id="bgPreview" class="grow"></span>
+        <button id="bgChoose">Choose picture…</button><button id="bgRemove" class="danger" hidden>Remove</button>
+        <input type="file" id="bgFile" accept="image/*" hidden></div>
+      <div class="field"><label>Darken it so the text stays readable (%)</label><input type="range" id="sBgDim" min="0" max="90" step="5"></div>
     </div>
     <div class="sp-box">
       <div class="row"><b class="grow">🎵 Spotify break music</b><span class="small" id="spStatus"></span></div>

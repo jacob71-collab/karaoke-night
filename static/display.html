@@ -96,6 +96,14 @@
   #corner .who { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #corner .lbl + .who { color: #ffd1ea; font-weight: 700; }
   #corner .who + .who { opacity: .8; }
+  /* message ticker */
+  #ticker { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; overflow: hidden; white-space: nowrap; pointer-events: none; }
+  #ticker span { display: inline-block; will-change: transform; }
+  #ticker.between { padding: 1.3vh 0; background: rgba(8,5,18,.72); border-top: 1px solid rgba(255,255,255,.12); font-size: 2.1vw; font-weight: 600; }
+  #ticker.during { padding: .6vh 0; font-size: 1.25vw; opacity: .6; text-shadow: 0 .2vw .5vw rgba(0,0,0,.8); }
+  #ticker.announce { padding: 1.6vh 0; background: linear-gradient(90deg, rgba(255,79,163,.92), rgba(124,92,255,.92)); font-size: 2.8vw; font-weight: 800; }
+  #inter.has-bg { background-size: cover; background-position: center; }
+  #inter.has-bg .aurora { display: none; }
   #clickOverlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(0,0,0,.72); cursor: pointer; }
   #clickOverlay div { font-size: 3vw; font-weight: 800; padding: 3vw 5vw; border-radius: 2vw; background: linear-gradient(135deg, var(--accent), var(--accent2)); }
   #msg { position: fixed; left: 50%; top: 4vh; transform: translateX(-50%); z-index: 40; padding: 1vw 2vw; border-radius: 1vw; background: rgba(120,20,40,.85); font-size: 1.5vw; }
@@ -121,6 +129,7 @@
   </div>
   <div id="titleCard"><div class="box"><div class="s">Now singing</div><div class="n" id="tcName"></div><div class="g" id="tcSong"></div></div></div>
   <div id="corner" hidden></div>
+  <div id="ticker" hidden><span id="tickerText"></span></div>
   <div id="clickOverlay" hidden><div>Click to start the sound 🔊</div></div>
   <div id="msg" hidden></div>
   <audio id="audio" preload="auto"></audio>
