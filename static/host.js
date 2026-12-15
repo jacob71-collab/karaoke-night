@@ -644,6 +644,7 @@ async function loadSettings() {
   $('#sRegion').value = s.youtube_region || '';
   $('#sMax').value = s.max_songs_per_singer;
   $('#sAuto').value = s.auto_start_seconds;
+  $('#sNextCount').value = s.tv_next_count ?? 3;
   $('#sAutoMode').value = s.auto_import_mode;
   $('#sFolders').value = (s.library_folders || []).join('\n');
   $('#sRemote').checked = !!s.remote_display;
@@ -675,6 +676,7 @@ $('#sSave').addEventListener('click', async () => {
       youtube_api_key: $('#sYtKey').value.trim(), guest_youtube: $('#sGuestYt').checked,
       youtube_region: $('#sRegion').value.trim().toUpperCase(),
       max_songs_per_singer: +$('#sMax').value || 0, auto_start_seconds: +$('#sAuto').value || 0,
+      tv_next_count: Math.max(0, Math.min(10, Math.round(+$('#sNextCount').value || 0))),
       auto_import_mode: $('#sAutoMode').value, library_folders: $('#sFolders').value.split('\n'),
       remote_display: $('#sRemote').checked, use_directml: $('#sDml').checked,
       ...spotifyFields(), auto_check_updates: $('#sAutoUpd').checked,

@@ -87,9 +87,15 @@
   .i-side .join { font-size: 2.2vw; margin-top: 1.4vh; }
   .i-side .join b { font-size: 3vw; letter-spacing: .25em; color: #ffd84d; }
 
-  #corner { position: fixed; right: 2vw; bottom: 2.5vh; z-index: 15; font-size: 1.35vw; padding: .6vw 1.2vw; border-radius: 999px;
-    background: rgba(10,6,20,.6); border: 1px solid rgba(255,255,255,.15); backdrop-filter: blur(6px); transition: opacity .5s; }
-  #corner b { color: #ffd1ea; }
+  /* Upcoming singers during a song: small and quiet in the corner, a little brighter for a moment when it changes */
+  #corner { position: fixed; right: 1.6vw; bottom: 2vh; z-index: 15; font-size: 1.05vw; line-height: 1.35; padding: .5vw .9vw;
+    border-radius: .8vw; background: rgba(10,6,20,.45); backdrop-filter: blur(4px); text-align: right;
+    opacity: .55; transition: opacity 1.2s; max-width: 22vw; }
+  #corner.fresh { opacity: .95; }
+  #corner .lbl { font-size: .8vw; letter-spacing: .14em; text-transform: uppercase; opacity: .7; }
+  #corner .who { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #corner .lbl + .who { color: #ffd1ea; font-weight: 700; }
+  #corner .who + .who { opacity: .8; }
   #clickOverlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(0,0,0,.72); cursor: pointer; }
   #clickOverlay div { font-size: 3vw; font-weight: 800; padding: 3vw 5vw; border-radius: 2vw; background: linear-gradient(135deg, var(--accent), var(--accent2)); }
   #msg { position: fixed; left: 50%; top: 4vh; transform: translateX(-50%); z-index: 40; padding: 1vw 2vw; border-radius: 1vw; background: rgba(120,20,40,.85); font-size: 1.5vw; }

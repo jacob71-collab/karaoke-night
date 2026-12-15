@@ -338,6 +338,7 @@ class KaraokeApp:
         base["now"] = self.now_payload(role == "display")
         if role == "display":
             base["join_code"] = self.join_code if self.guest_url() != self.lan_url() else None
+            base["next_count"] = max(0, min(10, int(self.config["tv_next_count"] or 0)))
             base["spotify_sdk"] = bool(self.config["spotify_in_app"]) and self.spotify.can_stream
         base["upcoming"] = [{"singer": u["singer"], "title": u["item"].get("title"),
                              "artist": u["item"].get("artist")} for u in up[:12]]

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.1
+- The TV now lists the next few singers in the corner while a song plays: small and faint, brightening for a few seconds when the line-up changes. Choose how many (or 0 to hide it) in Settings → "Next singers shown on the TV during a song". Default: 3.
+
 ## 1.5.0
 - Spotify break music now simply continues whatever Spotify is already playing (on the device it's playing on), fading out for each singer and back in afterwards. The playlist picker and shuffle option are gone. "Play on" can still force this PC or a specific device.
 - YouTube test plays: every requested YouTube video is test-played (muted, hidden) on the TV window for about 10 seconds. Videos that YouTube blocks are removed from the queue right away and the guest's phone asks them to pick another version; videos that pass show ✓.

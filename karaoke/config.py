@@ -19,6 +19,8 @@ DEFAULTS = {
     "max_songs_per_singer": 3,
     # Seconds before the next singer starts automatically (0 = wait for the host).
     "auto_start_seconds": 0,
+    # How many upcoming singers the TV lists (small, in the corner) while a song plays. 0 = don't show.
+    "tv_next_count": 3,
     # Vocal-removal models (downloaded automatically the first time they are used).
     "model_karaoke": "UVR_MDXNET_KARA_2.onnx",            # removes the lead singer, keeps backing vocals
     "model_instrumental": "UVR-MDX-NET-Inst_HQ_5.onnx",   # removes all vocals

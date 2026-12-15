@@ -431,10 +431,24 @@ function renderOverlays() {
   }
   $('#joinCode').hidden = !S.join_code;
   if (S.join_code) $('#joinCode').innerHTML = `Code: <b>${esc(S.join_code)}</b>`;
-  // small "next singer" note during a song
-  const nextSinger = up[0];
-  $('#corner').hidden = !(cur && nextSinger);
-  if (cur && nextSinger) $('#corner').innerHTML = `Up next: <b>${esc(nextSinger.singer)}</b>`;
+  // During a song: the next few singers, small in the corner (how many is set in the host's Settings)
+  const count = S.next_count ?? 3;
+  const names = [];
+  for (const u of up) {
+    if (!names.includes(u.singer)) names.push(u.singer);
+    if (names.length >= count) break;
+  }
+  const corner = $('#corner');
+  corner.hidden = !(cur && names.length && count > 0);
+  if (!corner.hidden) {
+    const html = `<div class="lbl">Up next</div>${names.map(n => `<div class="who">${esc(n)}</div>`).join('')}`;
+    if (corner.innerHTML !== html) {
+      corner.innerHTML = html;
+      corner.classList.add('fresh');                 // brighten briefly when the line-up changes
+      clearTimeout(corner._t);
+      corner._t = setTimeout(() => corner.classList.remove('fresh'), 6000);
+    }
+  }
 }
 setInterval(() => { if (S && !cur && S.auto_at) renderOverlays(); }, 500);
 
